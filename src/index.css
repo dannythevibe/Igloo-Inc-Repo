@@ -2,3 +2,16 @@
 @import "tailwindcss";
 @import "../app/originkit-section-theme.css";
 @import "../app/originkit-section-themes.css";
+
+@keyframes card-in {
+  from {
+    opacity: 0;
+    transform: translateY(14px);
+    filter: blur(6px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+    filter: none;
+  }
+}
