@@ -68,6 +68,7 @@ export function Experience() {
     <>
       <div className="fixed inset-0 z-0 bg-[#c4c3bf] transition-colors duration-1000 in-data-[theme=night]:bg-[#0c0d11]">
         <Canvas key={canvasKey} flat shadows={OFF.has("shadows") ? false : { type: OFF.has("pcf") ? THREE.BasicShadowMap : THREE.PCFShadowMap }} dpr={dpr} camera={{ fov: 52, near: 0.05, far: 2000, position: [26, 1.7, 56] }} gl={{ antialias: false, powerPreference: "high-performance" }} onCreated={({ gl, scene }) => {
+          if (location.search.includes("debug")) (window as unknown as { __gl: unknown }).__gl = gl;
             (window as unknown as { __tosScene: unknown }).__tosScene = scene;
             // three checks every shader for errors by reading its log, which forces the
             // browser to finish compiling right then and freezes the page for seconds.

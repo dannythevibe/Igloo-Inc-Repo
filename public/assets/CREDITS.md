@@ -41,3 +41,7 @@ All other textures are drawn in code at runtime.
 ## Lift hand
 
 - `models/hand-right.glb`: the generic right hand from the WebXR Input Profiles project (immersive-web/webxr-input-profiles, MIT licence), via `@webxr-input-profiles/assets` 1.0.19. Posed and re-materialled in `components/story/Hand3D.tsx`.
+
+## Vehicles
+
+- `vehicles/sedan.glb`, `suv.glb`, `danfo.glb`, `wheel.glb`: modelled for this site in Blender from code (`tools/blender/vehicles.py`), with ambient occlusion baked into vertex colours. Original work.

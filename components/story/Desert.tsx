@@ -26,6 +26,8 @@ import { ChristmasTree, Snow } from "./Winter";
 import { season } from "./season";
 import { ExteriorDetails } from "./Details";
 import { Birds, Lagoon, Roadside, Skyline, Traffic } from "./Life";
+import { Dream } from "./Dream";
+import { StoreyBuildings } from "./City";
 
 /**
  * The site, as one continuous space: the brutalist lab on its landscaped plot
@@ -1213,6 +1215,10 @@ export function Desert({ visible }: { visible: boolean }) {
         {/* Lagos across the water: the lagoon, the city's towers and a bridge (Life.tsx) */}
         <Lagoon />
         <Skyline />
+        {/* the neighbourhood either side of the plot: Lagos storey buildings, poles and wires (City.tsx) */}
+        {!OFF.has("city") && <StoreyBuildings />}
+        {/* …and the dream over it: a whale of light swimming through the sky (Dream.tsx) */}
+        {!OFF.has("dream") && <Dream />}
         {!OFF.has("air") && <Air />}
         {!OFF.has("plexus") && <Plexus />}
         <Director />
