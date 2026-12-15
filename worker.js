@@ -176,6 +176,32 @@ function withHeaders(res, extra = {}) {
   return out;
 }
 
+/** Each page's own search listing (the app shell ships the home page's). */
+const PAGES = {
+  "/id": {
+    title: "Sign in with TOSL ID | TOS Labs",
+    description: "TOSL ID is one account for every TOS Labs product. Sign in or create yours to use the tools, apps and experiments from The Obsidian Studios.",
+  },
+  "/account": { title: "Your TOSL ID | TOS Labs", description: "Manage your TOSL ID and your TOS Labs product accounts." },
+};
+
+function pageMeta(res, url) {
+  const path = url.pathname.replace(/\/+$/, "") || "/";
+  const meta = PAGES[path.startsWith("/account") ? "/account" : path];
+  if (!meta) return res;
+  const href = `https://${url.hostname}${path}`;
+  const set = (attr) => ({ element: (el) => el.setAttribute(attr, attr === "href" ? href : el.getAttribute(attr)) });
+  return new HTMLRewriter()
+    .on("title", { element: (el) => el.setInnerContent(meta.title) })
+    .on('meta[name="description"], meta[property="og:description"], meta[name="twitter:description"]', {
+      element: (el) => el.setAttribute("content", meta.description),
+    })
+    .on('meta[property="og:title"], meta[name="twitter:title"]', { element: (el) => el.setAttribute("content", meta.title) })
+    .on('meta[property="og:url"]', { element: (el) => el.setAttribute("content", href) })
+    .on('link[rel="canonical"]', set("href"))
+    .transform(res);
+}
+
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
@@ -212,8 +238,8 @@ export default {
     if (res.status === 404 && request.method === "GET") {
       const isPage = !url.pathname.includes(".") && (request.headers.get("accept") || "").includes("text/html");
       if (isPage) {
-        const shell = await env.ASSETS.fetch(new Request(new URL("/index.html", url), request));
-        return withHeaders(new Response(shell.body, { status: 200, headers: shell.headers }), extra);
+        const shell = await env.ASSETS.fetch(new Request(new URL("/", url), { headers: request.headers }));
+        return withHeaders(pageMeta(new Response(shell.body, { status: 200, headers: shell.headers }), url), extra);
       }
     }
     return withHeaders(res, extra);

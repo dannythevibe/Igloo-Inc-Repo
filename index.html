@@ -32,6 +32,7 @@
     <link rel="icon" type="image/png" sizes="32x32" href="/assets/brand/favicon-32.png" />
     <link rel="icon" type="image/png" sizes="64x64" href="/assets/brand/favicon-64.png" />
     <link rel="icon" type="image/svg+xml" href="/assets/brand/tos-mark.svg" />
+    <link rel="icon" type="image/png" sizes="512x512" href="/assets/brand/icon-512.png" />
     <link rel="apple-touch-icon" href="/assets/brand/apple-touch-icon.png" />
     <link rel="manifest" href="/site.webmanifest" />
 
@@ -116,22 +117,24 @@
     </script>
   </head>
   <body class="bg-[#f5f5f2] text-black">
-    <main id="about-tos-labs" style="position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0">
-      <h1>TOS Labs, the research and release lab of The Obsidian Studios</h1>
-      <p>TOS Labs is the research and release arm of The Obsidian Studios, a software studio in Lagos, Nigeria. This is where we ship what we make: tools, experiments and full products, each with its own home.</p>
-      <h2>Born out of real client work</h2>
-      <p>The Obsidian Studios builds custom web apps, mobile apps and websites for clients. Along the way we kept building tools that make the work easier, so we gave them a home.</p>
-      <h2>Every product gets a home</h2>
-      <p>A standalone site for every product, a public status for every release, and a direct feedback line on each one.</p>
-      <h2>How we work</h2>
-      <p>Fast iterations. Adversarial testing. Delivery to real production URLs, not proofs of concept left in notebooks.</p>
-      <h2>The founder</h2>
-      <p>Daniel Iwayemi, Founder and Lead Developer of The Obsidian Studios and TOS Labs: a software engineer and product architect who cares about clean craft, execution speed and real-world utility.</p>
-      <h2>Projects</h2>
-      <p>Tools, apps, websites, experiments and AI, including Thaddeus. Made in the lab, built for everyone. Crafted in West Africa, shipped to the world.</p>
-      <p><a href="/id">Sign in with TOSL ID</a> · <a href="https://theobsidianstudios.space">The Obsidian Studios</a></p>
-    </main>
-    <div id="root"></div>
+    <div id="root">
+      <!-- read by search engines and link previews before the app starts; the app replaces it -->
+      <main id="about-tos-labs" style="position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0">
+        <h1>TOS Labs, the research and release lab of The Obsidian Studios</h1>
+        <p>TOS Labs is the research and release arm of The Obsidian Studios, a software studio in Lagos, Nigeria. This is where we ship what we make: tools, experiments and full products, each with its own home.</p>
+        <h2>Born out of real client work</h2>
+        <p>The Obsidian Studios builds custom web apps, mobile apps and websites for clients. Along the way we kept building tools that make the work easier, so we gave them a home.</p>
+        <h2>Every product gets a home</h2>
+        <p>A standalone site for every product, a public status for every release, and a direct feedback line on each one.</p>
+        <h2>How we work</h2>
+        <p>Fast iterations. Adversarial testing. Delivery to real production URLs, not proofs of concept left in notebooks.</p>
+        <h2>The founder</h2>
+        <p>Daniel Iwayemi, Founder and Lead Developer of The Obsidian Studios and TOS Labs: a software engineer and product architect who cares about clean craft, execution speed and real-world utility.</p>
+        <h2>Projects</h2>
+        <p>Tools, apps, websites, experiments and AI, including Thaddeus. Made in the lab, built for everyone. Crafted in West Africa, shipped to the world.</p>
+        <p><a href="/id">Sign in with TOSL ID</a> · <a href="https://theobsidianstudios.space">The Obsidian Studios</a></p>
+      </main>
+    </div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>
