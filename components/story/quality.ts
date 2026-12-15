@@ -7,6 +7,19 @@
  */
 export type Tier = "low" | "medium" | "high";
 
+/** Integrated laptop graphics and older phone GPUs: plenty for the story, if it's drawn leaner. */
+function weakGpu() {
+  try {
+    const g = document.createElement("canvas").getContext("webgl2");
+    const ext = g?.getExtension("WEBGL_debug_renderer_info");
+    const name = g && ext ? String(g.getParameter(ext.UNMASKED_RENDERER_WEBGL)) : "";
+    g?.getExtension("WEBGL_lose_context")?.loseContext();
+    return /Intel|UHD|Iris|HD Graphics|Mali-[GT][1-7]|Adreno \(TM\) [1-6]|PowerVR|SwiftShader|llvmpipe/i.test(name);
+  } catch {
+    return false;
+  }
+}
+
 function detect(): Tier {
   if (typeof window === "undefined") return "high";
   const forced = new URLSearchParams(location.search).get("quality");
@@ -15,7 +28,7 @@ function detect(): Tier {
   const small = Math.min(window.screen.width, window.screen.height) < 820;
   const cores = navigator.hardwareConcurrency || 4;
   const mem = (navigator as Navigator & { deviceMemory?: number }).deviceMemory ?? 8;
-  if ((coarse && small) || cores <= 4 || mem <= 4) return "low";
+  if ((coarse && small) || cores <= 4 || mem <= 4 || weakGpu()) return "low";
   if (coarse || cores <= 8 || mem <= 8) return "medium";
   return "high";
 }
@@ -24,11 +37,29 @@ export const tier: Tier = detect();
 export const isTouch = typeof window !== "undefined" && window.matchMedia("(pointer: coarse)").matches;
 
 const TABLE = {
-  low: { dpr: 1.15, shadowMap: 1024, reflections: false, glass: false, ao: false, particles: 0.3, grass: 0.25, multisample: 0, bloom: true, texRes: "1k", hdri: "1k", clouds: 0.5 },
-  medium: { dpr: 1.35, shadowMap: 1024, reflections: false, glass: false, ao: false, particles: 0.6, grass: 0.5, multisample: 0, bloom: true, texRes: "1k", hdri: "1k", clouds: 0.75 },
-  high: { dpr: 1.6, shadowMap: 2048, reflections: true, glass: true, ao: true, particles: 1, grass: 0.8, multisample: 2, bloom: true, texRes: "2k", hdri: "1k", clouds: 1 },
+  low: { pixels: 0.8e6, dpr: 1, shadowMap: 1024, reflections: false, glass: false, ao: false, particles: 0.3, grass: 0.25, multisample: 0, bloom: true, texRes: "1k", hdri: "1k", clouds: 0.5 },
+  medium: { pixels: 2.2e6, dpr: 1.35, shadowMap: 1024, reflections: false, glass: false, ao: false, particles: 0.6, grass: 0.5, multisample: 0, bloom: true, texRes: "1k", hdri: "1k", clouds: 0.75 },
+  high: { pixels: 4.5e6, dpr: 1.6, shadowMap: 2048, reflections: true, glass: true, ao: true, particles: 1, grass: 0.8, multisample: 2, bloom: true, texRes: "2k", hdri: "1k", clouds: 1 },
 } as const;
 
 export const Q = TABLE[tier];
+/** Depth of field and mirror floors are reserved for high-end devices. */
+export const HIGH = tier === "high";
 /** Scale a particle/instance count for the current tier. */
 export const qCount = (n: number, kind: "particles" | "grass" = "particles") => Math.max(1, Math.round(n * Q[kind]));
+
+/** Testing only: ?off=ao,bloom,post,shadows,grass,people,… switches features off to find what costs frames. */
+export const OFF = new Set(typeof window === "undefined" ? [] : (new URLSearchParams(location.search).get("off") || "").split(",").filter(Boolean));
+if (typeof window !== "undefined") (window as unknown as { __tosTier: string }).__tosTier = tier;
+
+/**
+ * The canvas resolution: as sharp as the device allows, but never more pixels
+ * than its GPU can shade at a steady frame rate (the pixel budget per tier).
+ * The interface is HTML on top, so text stays crisp whatever this is.
+ */
+export function budgetDpr() {
+  if (typeof window === "undefined") return Q.dpr;
+  const css = Math.max(1, window.innerWidth * window.innerHeight);
+  const fit = Math.sqrt(Q.pixels / css);
+  return +Math.max(0.6, Math.min(Q.dpr, window.devicePixelRatio || 1, fit)).toFixed(2);
+}

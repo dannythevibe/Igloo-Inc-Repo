@@ -124,3 +124,9 @@ export const products: Product[] = [
   { name: "Product Five", status: "Beta", category: "Websites", href: "#", color: "#b14bff" },
   { name: "Product Six", status: "In the lab", category: "Tools", href: "#", color: "#41c6e8" },
 ];
+
+/**
+ * The studio's numbers on the hero counters: every project, not just the
+ * six featured in the projects section. TODO: keep in step with reality.
+ */
+export const stats = { projects: 21, live: 7, beta: 6, lab: 8 };

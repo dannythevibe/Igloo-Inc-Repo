@@ -4,7 +4,8 @@ import { activeScene, B, cardProgress, GATE, paintingSpot, PROJECTS_END, reading
 import { emit, smoothstep, story, subscribe } from "./store";
 import { useProgress } from "@react-three/drei";
 import { INTRO, introTime } from "./intro";
-import { Footer, Header, HeroInfo, ReceptionCard } from "./Chrome";
+import { Footer, Header, HeroInfo } from "./Chrome";
+import { ReceptionUI } from "./Reception";
 
 /** Re-render only when the selected value changes. */
 function useStory<V>(select: () => V): V {
@@ -58,20 +59,57 @@ function useIntroClock() {
   return s;
 }
 
+/**
+ * A quick 0 → 100 count. It follows the real download progress, but eases
+ * towards it every frame (and creeps forward on its own while a big file is
+ * in flight), so it always reads as one smooth, fast count, never stuck and
+ * never going backwards. It lands on 100 the moment the scene is ready.
+ */
+function useLoadCount() {
+  const [n, setN] = useState(0);
+  useEffect(() => {
+    let raf = 0;
+    let shown = 0;
+    let real = 0;
+    const t0 = performance.now();
+    const tick = (now: number) => {
+      const { progress } = useProgress.getState();
+      real = Math.max(real, progress);
+      const started = introTime() >= 0;
+      const elapsed = (now - t0) / 1000;
+      // the floor creeps up to 92 so the count keeps moving while a file is mid-download
+      const floor = 92 * (1 - Math.exp(-elapsed * 1.6));
+      const target = started ? 100 : Math.min(99, Math.max(real, floor));
+      shown += (target - shown) * (started ? 0.3 : 0.14);
+      if (started && 100 - shown < 0.5) shown = 100;
+      setN(Math.floor(shown));
+      if (shown < 100) raf = requestAnimationFrame(tick);
+    };
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+  }, []);
+  return n;
+}
+
 function Loader() {
-  const { progress } = useProgress();
+  const n = useLoadCount();
   const s = useIntroClock();
-  const gone = s >= INTRO.wire;
+  // fade out once the count has landed on 100 (and the intro has begun)
+  const gone = n >= 100 && s >= 0.15;
   return (
     <div
-      className={`pointer-events-none fixed inset-0 z-[60] flex items-center justify-center bg-[#c4c3bf] transition-opacity duration-700 ${gone ? "opacity-0" : "opacity-100"}`}
+      className={`pointer-events-none fixed inset-0 z-[60] flex items-center justify-center bg-[#c4c3bf] transition-opacity duration-500 in-data-[theme=night]:bg-[#0c0d11] in-data-[theme=night]:[&_*]:border-white/15 ${gone ? "opacity-0" : "opacity-100"}`}
       aria-hidden={gone}
     >
-      <div className="flex flex-col items-center gap-3 text-[#1b1a18]">
-        <div className="h-px w-28 overflow-hidden bg-black/15">
-          <div className="h-full bg-black/70 transition-[width] duration-300" style={{ width: `${Math.max(4, progress)}%` }} />
+      <div className="flex flex-col items-center gap-3 text-[#1b1a18] in-data-[theme=night]:text-[#f1ece3]">
+        <span className="font-mono text-[44px] leading-none tabular-nums tracking-tight ipad:text-[56px]">
+          {n}
+          <span className="ml-1 align-top text-[14px] opacity-50">%</span>
+        </span>
+        <div className="h-px w-32 overflow-hidden bg-current/15">
+          <div className="h-full bg-current/70" style={{ width: `${Math.max(1, n)}%` }} />
         </div>
-        <span className="font-mono text-[10px] tracking-[0.3em]">{String(Math.round(progress)).padStart(3, "0")}</span>
+        <span className="font-mono text-[9px] uppercase tracking-[0.35em] opacity-50">TOS Labs</span>
       </div>
     </div>
   );
@@ -107,10 +145,10 @@ function GalleryCard() {
       key={i}
       className={`pointer-events-none fixed inset-x-4 bottom-6 z-30 animate-[card-in_500ms_cubic-bezier(0.22,1,0.36,1)_both] ipad:inset-x-auto ipad:top-1/2 ipad:bottom-auto ipad:w-[380px] ipad:-translate-y-1/2 ${right ? "ipad:right-10" : "ipad:left-10"}`}
     >
-      <div className="rounded-sm border border-black/10 bg-[#f3efe8]/92 p-6 text-[#1b1712] shadow-2xl backdrop-blur-md ipad:p-8">
+      <div className="rounded-sm border border-black/10 bg-[#f3efe8]/92 p-6 text-[#1b1712] shadow-2xl backdrop-blur-md ipad:p-8 in-data-[theme=night]:border-white/10 in-data-[theme=night]:bg-[#121317]/90 in-data-[theme=night]:text-[#f1ece3]">
         <p className="font-mono text-[10px] uppercase tracking-[0.25em] opacity-60">{p.kicker}</p>
         <h2 className="mt-2 font-instrument-serif text-[34px] leading-[1.04] ipad:text-[42px]">{p.title}</h2>
-        <div className="mt-4 space-y-3 font-tight text-[15px] leading-relaxed text-[#1b1712]/80">
+        <div className="mt-4 space-y-3 font-tight text-[15px] leading-relaxed opacity-80">
           {p.body.map((b) => (
             <p key={b}>{b}</p>
           ))}
@@ -272,7 +310,7 @@ export function Overlays() {
       <Frame />
       <Header />
       <HeroInfo />
-      <ReceptionCard />
+      <ReceptionUI />
       <GalleryCard />
       <Conversation />
       <ProjectsUI />

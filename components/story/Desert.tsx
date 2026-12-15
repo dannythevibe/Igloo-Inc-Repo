@@ -1,20 +1,27 @@
-import { Suspense, useEffect, useLayoutEffect, useMemo, useRef } from "react";
+import { Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useFrame, useLoader, useThree } from "@react-three/fiber";
 import { Environment, useGLTF, useTexture } from "@react-three/drei";
 import { HDRLoader } from "three/examples/jsm/loaders/HDRLoader.js";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
+import { LineSegments2 } from "three/examples/jsm/lines/LineSegments2.js";
+import { LineSegmentsGeometry } from "three/examples/jsm/lines/LineSegmentsGeometry.js";
+import { LineMaterial } from "three/examples/jsm/lines/LineMaterial.js";
 import * as THREE from "three";
 import { B } from "./timeline";
 import { prog, smoothstep, story, viewer } from "./store";
 import { dustGeometry, dustMaterial } from "./materials";
-import { puffTexture } from "./textures";
+import { puffTexture, radialTexture } from "./textures";
+import { theme } from "./theme";
 import { REVEAL, withReveal, worldBox } from "./reveal";
+import { uploadsIdle, warm } from "./warm";
 import { intro, INTRO, introTime, ip } from "./intro";
 import { Grass } from "./Grass";
-import { Q, qCount } from "./quality";
+import { OFF, Q, qCount } from "./quality";
 import { GuardModel, Soldier } from "./Guard";
+import { Person, Stroller } from "./People";
 import { Lobby } from "./Lobby";
 import { Gallery } from "./Gallery";
+import { Upstairs } from "./Upstairs";
 import { ExteriorDetails } from "./Details";
 
 /**
@@ -52,7 +59,12 @@ const BUILDING: Box[] = [
   [-2.7, 2.7, 4.45, 4.85, 1.6, 2.2, "m"],
   ...mullions(-34, 16, 4),
   // ground-floor shell around the lobby
-  [17.5, 18, 0, 13, -14.5, 2, "c"],
+  // (the right-hand wall, with openings for the two lifts: see LIFT)
+  [17.5, 18, 0, 13, -14.5, -8.35, "c"],
+  [17.5, 18, 0, 13, -6.65, -4.95, "c"],
+  [17.5, 18, 0, 13, -3.25, 2, "c"],
+  [17.5, 18, 2.75, 13, -8.35, -6.65, "c"],
+  [17.5, 18, 2.75, 13, -4.95, -3.25, "c"],
   [-36.5, 18, 0, 13, -15, -14.5, "c"],
   // pillars
   [-3.5, -1.5, 0, 15, 6, 9, "c"],
@@ -93,54 +105,83 @@ const BUILDING: Box[] = [
   // chimney
   [-27.5, -22.5, 50, 58, -4, 1, "c"],
   // gallery wing (hollow shell; the gallery is built inside it)
-  [-114, -38.5, 0, 9.5, 5.5, 6, "c"],
-  [-114, -38.5, 9.5, 12.5, 5.6, 5.9, "g"],
-  [-114, -38.5, 12.5, 24, 5.5, 6, "c"],
-  [-114, -38.5, 0, 24, -18.5, -18, "c"],
-  [-114.5, -114, 0, 24, -18.5, 6, "c"],
-  [-114.5, -38.5, 24, 24.6, -18.5, 6, "c"],
-  [-114, -38.5, 0, 0.4, 6, 9, "c"],
+  [-124, -38.5, 0, 9.5, 5.5, 6, "c"],
+  [-124, -38.5, 9.5, 12.5, 5.6, 5.9, "g"],
+  [-124, -38.5, 12.5, 24, 5.5, 6, "c"],
+  [-124, -38.5, 0, 24, -18.5, -18, "c"],
+  [-124.5, -124, 0, 24, -18.5, 6, "c"],
+  [-124.5, -38.5, 24, 24.6, -18.5, 6, "c"],
+  [-124, -38.5, 0, 0.4, 6, 9, "c"],
   // the joint between lobby and wing, around the passage
   [-38.5, -36.5, 0, 13, -0.5, 6, "c"],
   [-38.5, -36.5, 0, 13, -18.5, -11.5, "c"],
   [-38.5, -36.5, 7.5, 13, -11.5, -0.5, "c"],
 ];
 
-/** All box outlines in one draw call, drawn on from the ground up. */
+/**
+ * All box outlines in one draw call. Each edge traces itself from one end to
+ * the other, rippling out from the lobby and climbing as it goes, in thick
+ * screen-space lines (plain GL lines are 1px and vanish from the drone's height).
+ */
 function useOutlines(boxes: { c: THREE.Vector3; geo: THREE.BufferGeometry }[]) {
   return useMemo(() => {
     const pos: number[] = [];
     const order: number[] = [];
     boxes.forEach((b, i) => {
-      const e = new THREE.EdgesGeometry(b.geo);
+      const e = new THREE.EdgesGeometry(b.geo, 20);
       const p = e.attributes.position as THREE.BufferAttribute;
       p.applyMatrix4(new THREE.Matrix4().makeTranslation(b.c.x, b.c.y, b.c.z));
-      const jitter = ((i * 0.618) % 1) * 0.18;
+      const jitter = ((i * 0.618) % 1) * 0.1;
       for (let k = 0; k < p.count; k += 2) {
-        const y = (p.getY(k) + p.getY(k + 1)) / 2;
-        const o = Math.min(1, y / 60) * 0.78 + jitter;
-        for (const j of [k, k + 1]) {
-          pos.push(p.getX(j), p.getY(j), p.getZ(j));
-          order.push(o);
-        }
+        // draw from the lower end up, so walls grow out of the ground
+        const [s0, s1] = p.getY(k) <= p.getY(k + 1) ? [k, k + 1] : [k + 1, k];
+        const mx = (p.getX(k) + p.getX(k + 1)) / 2;
+        const my = Math.min(p.getY(k), p.getY(k + 1));
+        const mz = (p.getZ(k) + p.getZ(k + 1)) / 2;
+        const d = Math.hypot(mx + 14, mz + 6) / 112;
+        order.push(Math.min(1, d) * 0.56 + Math.min(1, my / 18) * 0.22 + jitter);
+        for (const j of [s0, s1]) pos.push(p.getX(j), p.getY(j), p.getZ(j));
       }
     });
-    const g = new THREE.BufferGeometry();
-    g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
-    g.setAttribute("aOrder", new THREE.Float32BufferAttribute(order, 1));
-    const mat = new THREE.ShaderMaterial({
-      transparent: true,
-      depthWrite: false,
-      uniforms: { uDraw: { value: 0 }, uOpacity: { value: 0 } },
-      vertexShader: `attribute float aOrder; varying float vO; void main(){ vO = aOrder; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }`,
-      fragmentShader: `uniform float uDraw; uniform float uOpacity; varying float vO;
-        void main(){
-          if (vO > uDraw) discard;
-          float head = smoothstep(0.08, 0.0, uDraw - vO);
-          gl_FragColor = vec4(vec3(1.0 + head * 3.0), uOpacity * (0.55 + head * 0.45));
-        }`,
-    });
-    return { geo: g, mat };
+    const g = new LineSegmentsGeometry();
+    g.setPositions(pos);
+    g.setAttribute("aOrder", new THREE.InstancedBufferAttribute(new Float32Array(order), 1));
+    const mat = new LineMaterial({ color: "#26292e", linewidth: 1.7, transparent: true, depthWrite: false, worldUnits: false });
+    const uDraw = { value: 0 };
+    const uOpacity = { value: 0 };
+    mat.onBeforeCompile = (sh) => {
+      sh.uniforms.uDraw = uDraw;
+      sh.uniforms.uOpacity = uOpacity;
+      sh.vertexShader = sh.vertexShader
+        .replace("void main() {", "attribute float aOrder;\nuniform float uDraw;\nvarying float vGrow;\nvarying float vHead;\nvoid main() {")
+        .replace(
+          "vec4 end = modelViewMatrix * vec4( instanceEnd, 1.0 );",
+          `float grow = clamp((uDraw - aOrder) / 0.14, 0.0, 1.0);
+          vGrow = grow;
+          vHead = 1.0 - smoothstep(0.6, 1.0, grow);
+          vec4 end = modelViewMatrix * vec4( mix(instanceStart, instanceEnd, max(grow, 0.0001)), 1.0 );`,
+        );
+      sh.fragmentShader = sh.fragmentShader
+        .replace("void main() {", "uniform float uOpacity;\nvarying float vGrow;\nvarying float vHead;\nvoid main() {")
+        .replace("gl_FragColor = vec4( diffuseColor.rgb, alpha );", "if (vGrow <= 0.0) discard;\ngl_FragColor = vec4( diffuseColor.rgb, alpha * uOpacity * (0.75 + 0.25 * vHead) );");
+    };
+    mat.customProgramCacheKey = () => "tos-outline";
+    const day = new THREE.Color("#26292e");
+    const night = new THREE.Color("#eef2f6");
+    const mesh = new LineSegments2(g, mat);
+    mesh.frustumCulled = false;
+    mesh.renderOrder = 2;
+    return {
+      geo: g,
+      mat,
+      mesh,
+      set(draw: number, opacity: number, n: number) {
+        uDraw.value = draw;
+        uOpacity.value = opacity;
+        mesh.visible = opacity > 0.001; // gone once faded, so it isn't drawn for the rest of the visit
+        mat.color.lerpColors(day, night, n);
+      },
+    };
   }, [boxes]);
 }
 
@@ -152,6 +193,13 @@ function Building() {
   );
   const glass = useMemo(() => withReveal(new THREE.MeshPhysicalMaterial({ color: "#2a3438", metalness: 0.1, roughness: 0.04, clearcoat: 1, transparent: true, opacity: 0.42, envMapIntensity: 1.4 }), "building"), []);
   const metal = useMemo(() => withReveal(new THREE.MeshStandardMaterial({ color: "#1d1f22", metalness: 0.8, roughness: 0.35 }), "building"), []);
+  // at night the glazing glows with the lit rooms behind it
+  useFrame(() => {
+    const n = theme.night;
+    glass.emissive.setRGB(1, 0.74, 0.45);
+    glass.emissiveIntensity = 0.85 * n;
+    glass.opacity = 0.42 + 0.3 * n;
+  });
 
   const boxes = useMemo(
     () =>
@@ -163,6 +211,7 @@ function Building() {
     [],
   );
   const outlines = useOutlines(boxes);
+  const outlineMesh = outlines.mesh;
   // everything that never moves is merged into one mesh per material: a few draw calls instead of dozens
   const merged = useMemo(() => {
     const by: Record<"c" | "g" | "m", THREE.BufferGeometry[]> = { c: [], g: [], m: [] };
@@ -181,8 +230,7 @@ function Building() {
   useFrame((_, delta) => {
     const dt = Math.min(delta, 1 / 30);
     const s = introTime();
-    outlines.mat.uniforms.uDraw.value = s < 0 ? 0 : ip(INTRO.frame + 0.2, INTRO.fill + 0.2) * 1.02;
-    outlines.mat.uniforms.uOpacity.value = s < 0 ? 0 : 1 - ip(INTRO.ground, INTRO.swoop + 0.3);
+    outlines.set(s < 0 ? 0 : ip(INTRO.wire, INTRO.fill) * 1.06, s < 0 ? 0 : 1 - ip(INTRO.ground + 0.3, INTRO.swoop + 0.6), theme.night);
     const liftBeat = s === Infinity || s < 0 ? 0 : Math.sin(Math.PI * Math.min(1, Math.max(0, (s - INTRO.lift) / (INTRO.ui + 1.0 - INTRO.lift))));
     boxes.forEach((b, i) => {
       if (b.k !== "l") return;
@@ -195,13 +243,22 @@ function Building() {
       L.y += L.v * dt;
       L.rv += ((rTarget - L.r) * 60 - L.rv * 9) * dt;
       L.r += L.rv * dt;
+      // only redraw the (otherwise frozen) shadows while a panel is actually moving
+      if (Math.abs(L.v) > 0.01 || Math.abs(L.rv) > 0.002) viewer.shadowDirty = true;
       g.position.set(b.c.x, b.c.y + L.y, b.c.z);
       g.rotation.set(L.r * 0.5, 0, L.r);
     });
   });
 
+  const shell = useRef<THREE.Group>(null);
+  useFrame(() => {
+    // up on the corridor floor the corridor is the whole world: the building's solid
+    // masses would only poke through its walls
+    if (shell.current) shell.current.visible = !viewer.upstairs;
+  });
   return (
     <group
+      ref={shell}
       onPointerMove={(e) => {
         const i = e.object.userData.box as number | undefined;
         if (i !== undefined && BUILDING[i][6] === "l" && story.t < B.heroHold) {
@@ -233,7 +290,7 @@ function Building() {
           />
         </group>
       ))}
-      <lineSegments geometry={outlines.geo} material={outlines.mat} frustumCulled={false} />
+      <primitive object={outlineMesh} />
     </group>
   );
 }
@@ -400,6 +457,9 @@ function Site() {
       {dashes.map((x) => (
         <Plane key={x} w={3} d={0.15} x={x} z={(r0 + r1) / 2} y={0.035} mat={mats.paint} />
       ))}
+      {[-2.4, -1.4, -0.4, 0.6, 1.6].map((x) => (
+        <Plane key={`z${x}`} w={0.55} d={r1 - r0 - 1.2} x={x + 0.27} z={(r0 + r1) / 2} y={0.036} mat={mats.paint} />
+      ))}
       <Plane w={roadW} d={0.12} x={0} z={r0 + 0.4} y={0.035} mat={mats.paint} />
       <Plane w={roadW} d={0.12} x={0} z={r1 - 0.4} y={0.035} mat={mats.paint} />
       <Plane w={roadW} d={2.6} x={0} z={r0 - 1.3} y={0.16} mat={mats.sidewalk} />
@@ -436,14 +496,14 @@ function Site() {
         );
       })}
       <ExteriorOnly>
-        <Grass
+        {!OFF.has("grass") && <Grass
           sunDir={SUN}
           count={qCount(30000, "grass")}
           areas={[
             { x0: -SITE.half + 0.4, x1: -(SITE.walkW + 0.7), z0: SITE.lawnZ[0] + 0.4, z1: SITE.lawnZ[1] - 0.4 },
             { x0: SITE.walkW + 0.7, x1: SITE.half - 0.4, z0: SITE.lawnZ[0] + 0.4, z1: SITE.lawnZ[1] - 0.4 },
           ]}
-        />
+        />}
       </ExteriorOnly>
       <Bollards z0={SITE.lawnZ[0] + 1} z1={SITE.lawnZ[1] - 1} />
       <StreetLamps z={r0 - 2.2} />
@@ -489,6 +549,18 @@ function Bollards({ z0, z1 }: { z0: number; z1: number }) {
 function StreetLamps({ z }: { z: number }) {
   const xs = [-55, -25, 25, 55];
   const pole = useMemo(() => new THREE.MeshStandardMaterial({ color: "#3a3a3d", metalness: 0.7, roughness: 0.35 }), []);
+  const head = useMemo(() => new THREE.MeshBasicMaterial({ color: new THREE.Color(1, 1, 1), side: THREE.DoubleSide }), []);
+  const pool = useMemo(
+    () => new THREE.MeshBasicMaterial({ map: radialTexture(), color: new THREE.Color(0.55, 0.4, 0.22), transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false }),
+    [],
+  );
+  useFrame(() => {
+    const n = theme.night;
+    // a pale lens by day; a bright warm lamp (which blooms) at night
+    head.color.setRGB(1.1 + 8 * n, 1.05 + 6.6 * n, 1 + 4.8 * n);
+    // kept dark until the site has drawn itself in
+    pool.opacity = n * ip(INTRO.ground, INTRO.swoop);
+  });
   return (
     <group>
       {xs.map((x) => (
@@ -499,9 +571,12 @@ function StreetLamps({ z }: { z: number }) {
           <mesh position={[0, 8.95, 1.1]} material={pole}>
             <boxGeometry args={[0.35, 0.12, 2.4]} />
           </mesh>
-          <mesh position={[0, 8.87, 2.0]} rotation={[Math.PI / 2, 0, 0]}>
+          <mesh position={[0, 8.87, 2.0]} rotation={[Math.PI / 2, 0, 0]} material={head}>
             <planeGeometry args={[0.28, 0.7]} />
-            <meshBasicMaterial color={[3, 2.8, 2.4]} side={THREE.DoubleSide} />
+          </mesh>
+          {/* the pool of light it throws on the pavement and road */}
+          <mesh position={[0, 0.2, 2.4]} rotation={[-Math.PI / 2, 0, 0]} material={pool}>
+            <planeGeometry args={[13, 13]} />
           </mesh>
         </group>
       ))}
@@ -528,9 +603,10 @@ function placements(): Placement[] {
   for (let z = 13; z < 33; z += 3.2)
     for (const side of [-1, 1]) {
       const ids = ["shrub_02", "shrub_03", "shrub_04"];
-      out.push({ id: ids[Math.floor(r() * 3)], p: [side * (SITE.walkW + 1.7 + r() * 0.5), 0, z + r()], s: 0.9 + r() * 0.4, r: r() * 6 });
+      // set well back from the walkway kerb, so nothing spills onto the paving
+      out.push({ id: ids[Math.floor(r() * 3)], p: [side * (SITE.walkW + 2.8 + r() * 0.5), 0, z + r()], s: 0.85 + r() * 0.3, r: r() * 6 });
     }
-  for (let x = -40; x <= 40; x += 5) if (Math.abs(x) > 6) out.push({ id: "fern_02", p: [x + r(), 0, SITE.lawnZ[0] + 0.9 + r() * 0.4], s: 1.3 + r() * 0.5, r: r() * 6 });
+  for (let x = -40; x <= 40; x += 5) if (Math.abs(x) > 7) out.push({ id: "fern_02", p: [x + r(), 0, SITE.lawnZ[0] + 1.9 + r() * 0.4], s: 1.1 + r() * 0.3, r: r() * 6 });
   for (const [x, z, s] of [
     [-12, 22, 0.9],
     [-30, 13.5, 1.1],
@@ -673,16 +749,20 @@ function Walker({ path, speed, phase, still, outfit = "guard", facing = 0 }: { p
 function People() {
   return (
     <ExteriorOnly>
-      {/* posted either side of the entrance, on the forecourt */}
+      {/* two guards posted at the entrance */}
       <Walker path={[[-4.4, 4.6]]} speed={0} phase={0} still facing={0.1} />
       <Walker path={[[4.4, 4.6]]} speed={0} phase={0} still facing={-0.1} />
-      {/* a short patrol along the forecourt paving, and one on the sidewalk */}
-      <Walker path={[[-12, 10], [12, 10], [12, 10.4], [-12, 10.4]]} speed={0.85} phase={0.2} />
-      <Walker path={[[-16, 35.4], [16, 35.4], [16, 35.9], [-16, 35.9]]} speed={0.9} phase={0.6} />
-      {/* passers-by on the far sidewalk, small and hazy, to give the place life */}
-      <Walker path={[[-110, 46.6], [110, 46.6], [110, 47.2], [-110, 47.2]]} speed={1.2} phase={0.1} outfit="suit" />
-      <Walker path={[[-110, 47.4], [110, 47.4], [110, 47.9], [-110, 47.9]]} speed={1.1} phase={0.55} outfit="suit" />
-      <Walker path={[[-110, 46.9], [110, 46.9], [110, 47.5], [-110, 47.5]]} speed={1.3} phase={0.8} outfit="suit" />
+      {/* people going about their day on the pavements (they load after the scene appears) */}
+      <Suspense fallback={null}>
+        <group position={[0, 0.16, 0]}>
+          <Stroller avatar="male_adult_03" motion="m_walk_neutral_01" path={[[-42, 35.4], [42, 35.4], [42, 36.0], [-42, 36.0]]} speed={1.25} phase={0.15} />
+          <Stroller avatar="female_adult_09" motion="f_walk_neutral_01" path={[[-42, 35.9], [42, 35.9], [42, 35.3], [-42, 35.3]]} speed={1.15} phase={0.62} height={1.66} />
+          <Stroller avatar="male_adult_08" motion="m_walk_neutral_01" path={[[-60, 46.5], [60, 46.5], [60, 47.2], [-60, 47.2]]} speed={1.35} phase={0.4} />
+          <group position={[-24.2, 0, 35.1]} rotation={[0, Math.PI * 0.85, 0]}>
+            <Person avatar="male_adult_14" motion="m_cell_phone_talk_01" />
+          </group>
+        </group>
+      </Suspense>
     </ExteriorOnly>
   );
 }
@@ -696,20 +776,42 @@ function Sky({ active }: { active: boolean }) {
       side: THREE.BackSide,
       depthWrite: false,
       fog: false,
-      uniforms: { map: { value: hdr }, uMix: { value: 0 }, uFlat: { value: new THREE.Color("#c4c3bf") } },
+      uniforms: { map: { value: hdr }, uMix: { value: 0 }, uFlat: { value: new THREE.Color("#c4c3bf") }, uNight: { value: 0 } },
       vertexShader: `varying vec3 vDir; void main(){ vDir = normalize(position); vec4 p = projectionMatrix * modelViewMatrix * vec4(position,1.0); gl_Position = p.xyww; }`,
-      fragmentShader: `uniform sampler2D map; uniform float uMix; uniform vec3 uFlat; varying vec3 vDir;
+      fragmentShader: `uniform sampler2D map; uniform float uMix; uniform vec3 uFlat; uniform float uNight; varying vec3 vDir;
+        float hash(vec3 p){ return fract(sin(dot(p, vec3(127.1, 311.7, 74.7))) * 43758.5453); }
         void main(){
           vec3 d = normalize(vDir);
           vec2 uv = vec2(atan(d.z, d.x) / 6.2831853 + 0.5, asin(clamp(d.y, -1.0, 1.0)) / 3.14159265 + 0.5);
-          vec3 sky = texture2D(map, uv).rgb * 0.85;
+          vec3 day = texture2D(map, uv).rgb * 0.85;
+          // night: deep blue overhead, a faint glow on the horizon, the clouds barely there
+          float up = clamp(d.y, 0.0, 1.0);
+          vec3 night = mix(vec3(0.075, 0.09, 0.14), vec3(0.006, 0.012, 0.03), pow(up, 0.45));
+          night += day * vec3(0.03, 0.035, 0.05);
+          // stars
+          vec3 cell = floor(d * 260.0);
+          float h = hash(cell);
+          float star = step(0.9965, h) * smoothstep(0.42, 0.0, length(fract(d * 260.0) - 0.5)) * smoothstep(0.02, 0.25, d.y);
+          night += star * (0.6 + 1.4 * hash(cell + 7.0)) * vec3(0.9, 0.95, 1.0);
+          // the moon, with a soft halo
+          vec3 moonDir = normalize(vec3(0.42, 0.36, -0.83));
+          float m = dot(d, moonDir);
+          night += smoothstep(0.99955, 0.9997, m) * vec3(2.6, 2.5, 2.2) + pow(max(m, 0.0), 300.0) * vec3(0.12, 0.14, 0.2);
+          vec3 sky = mix(day, night, uNight);
           gl_FragColor = vec4(mix(uFlat, sky, uMix), 1.0);
           #include <colorspace_fragment>
         }`,
     });
   }, [hdr]);
+  const { scene } = useThree();
   useFrame(() => {
+    const n = theme.night;
     mat.uniforms.uMix.value = ip(INTRO.swoop - 0.4, INTRO.swoop + 1.2);
+    mat.uniforms.uNight.value = n;
+    // the backdrop behind the intro's outlines: pale stone by day, ink by night
+    (mat.uniforms.uFlat.value as THREE.Color).setRGB(0.553 - 0.548 * n, 0.549 - 0.543 * n, 0.522 - 0.513 * n);
+    // the photographed sky lights the scene less at night
+    if (active) scene.environmentIntensity = 0.9 - 0.72 * n;
   });
   return (
     <>
@@ -744,7 +846,9 @@ function SkyClouds() {
     g.children.forEach((c, i) => {
       const b = banks[i];
       c.position.x = ((b.p.x + clock.elapsedTime * b.v + 450) % 900) - 450;
-      ((c as THREE.Sprite).material as THREE.SpriteMaterial).opacity = b.o * on;
+      const m = (c as THREE.Sprite).material as THREE.SpriteMaterial;
+      m.opacity = b.o * on * (1 - 0.55 * theme.night);
+      m.color.setRGB(0.98 - 0.8 * theme.night, 0.97 - 0.77 * theme.night, 0.95 - 0.68 * theme.night);
     });
   });
   return (
@@ -855,24 +959,63 @@ function Mountains() {
   return <mesh geometry={geo} material={mat} position={[0, -2, -560]} />;
 }
 
+/** Mounts its children only once the intro has started, so they never compete with the opening shot for bandwidth. */
+function AfterStart({ children }: { children: ReactNode }) {
+  const [go, setGo] = useState(false);
+  const group = useRef<THREE.Group>(null);
+  useFrame(() => {
+    if (!go && intro.start >= 0) setGo(true);
+    // the rooms inside stay hidden while the outlines draw, until the building has filled
+    if (group.current) group.current.visible = introTime() >= INTRO.ground;
+  });
+  return go ? <group ref={group}>{children}</group> : null;
+}
+
+/**
+ * Keeps a streamed-in part hidden until its shaders have compiled in the
+ * background, so it never freezes the page the first time it's drawn.
+ */
+function Warm({ children }: { children: ReactNode }) {
+  const { gl, camera, scene } = useThree();
+  const group = useRef<THREE.Group>(null);
+  const [ready, setReady] = useState(false);
+  useLayoutEffect(() => {
+    const g = group.current;
+    if (!g) return;
+    let live = true;
+    // a frame later, so everything inside has built its materials
+    const id = requestAnimationFrame(() => Promise.all([warm(gl, g, camera, scene), uploadsIdle()]).then(() => live && setReady(true)));
+    return () => {
+      live = false;
+      cancelAnimationFrame(id);
+    };
+  }, [gl, camera, scene]);
+  return (
+    <group ref={group} visible={ready}>
+      {children}
+    </group>
+  );
+}
+
 // ── intro driver, camera tracking, frozen shadows ────────────────────────────
 function Director() {
   const { gl, camera } = useThree();
   useEffect(() => {
-    // everything inside this Suspense boundary has loaded: start the show
-    if (intro.start < 0) intro.start = performance.now();
+    // everything inside this Suspense boundary has loaded; the show starts once
+    // its shaders are compiled (see Precompile in Scene.tsx)
+    intro.assets = true;
     gl.shadowMap.autoUpdate = false;
     gl.shadowMap.needsUpdate = true;
     return () => {
       gl.shadowMap.autoUpdate = true;
     };
   }, [gl]);
-  const lastLift = useRef(0);
   useFrame(() => {
     const s = introTime();
     const top = 60;
     viewer.z = camera.position.z;
     viewer.inside = camera.position.z < 1.4 && story.t > B.heroHold;
+    viewer.upstairs = viewer.inside && camera.position.y > 6;
     if (s < 0) {
       REVEAL.uRevealY.value = 999;
       REVEAL.uGroundR.value = 0;
@@ -883,12 +1026,12 @@ function Director() {
     REVEAL.uWhite.value = 1 - ip(INTRO.ground, INTRO.swoop + 0.6);
     REVEAL.uGroundR.value = s === Infinity ? 5000 : 2 + 900 * Math.pow(ip(INTRO.ground, INTRO.swoop + 1.6), 2.2);
     // shadows are static after the intro: only redraw them while things are moving
-    const moving = s < INTRO.done + 1.5 || story.t < B.heroHold;
-    const now = performance.now();
-    if (moving && now - lastLift.current > (s < INTRO.done + 1.5 ? 0 : 250)) {
+    // a refresh asked for while upstairs (building hidden) waits until we're back down
+    if (viewer.shadowDirty && !viewer.upstairs) {
       gl.shadowMap.needsUpdate = true;
-      lastLift.current = now;
+      viewer.shadowDirty = false;
     }
+
   });
   return null;
 }
@@ -896,23 +1039,37 @@ function Director() {
 export function Desert({ visible }: { visible: boolean }) {
   return (
     <group visible={visible}>
+      {/* only what the opening shot needs blocks the loader… */}
       <Suspense fallback={null}>
         <Sky active={visible} />
         <Building />
         <Entrance />
         <ExteriorDetails />
-        <Lobby />
-        <Gallery />
         <Ground />
         <Site />
-        <Vegetation />
-        <People />
-        <SkyClouds />
+        {!OFF.has("skyclouds") && <SkyClouds />}
         <Mountains />
-        <Air />
-        <Plexus />
+        {!OFF.has("air") && <Air />}
+        {!OFF.has("plexus") && <Plexus />}
         <Director />
       </Suspense>
+      {/* …everything else streams in behind the intro, each part on its own */}
+      <AfterStart>
+        <Suspense fallback={null}>
+          {!OFF.has("vegetation") && <Warm><Vegetation /></Warm>}
+        </Suspense>
+        <Suspense fallback={null}>
+          {!OFF.has("people") && <Warm><People /></Warm>}
+        </Suspense>
+        <Suspense fallback={null}>
+          {!OFF.has("lobby") && <Warm><Lobby /></Warm>}
+        </Suspense>
+        <Suspense fallback={null}>
+          {!OFF.has("gallery") && <Warm><Gallery /></Warm>}
+        </Suspense>
+        {/* the lift on the right and the corridor of project rooms upstairs */}
+        {!OFF.has("upstairs") && <Warm><Upstairs /></Warm>}
+      </AfterStart>
     </group>
   );
 }

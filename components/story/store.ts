@@ -23,6 +23,13 @@ export const story = {
   filter: "All",
   /** Set once the visitor says they're ready in the server room. */
   ready: false,
+  /**
+   * The stop at reception: walking up ("away"), the receptionist greeting them ("talk"),
+   * choosing on the directory board ("board"), then on their way ("done").
+   */
+  reception: "away" as "away" | "talk" | "board" | "done",
+  /** Looking around at reception: the turn (radians, + is to the left), eased towards `target`. */
+  look: { yaw: 0, target: 0 },
 };
 
 const listeners = new Set<Listener>();
@@ -39,7 +46,7 @@ export function emit() {
 }
 
 /** Where the camera is, so heavy groups can hide when they can't be seen. */
-export const viewer = { inside: false, z: 999 };
+export const viewer = { inside: false, z: 999, /** up on the corridor floor (or riding up to it) */ upstairs: false, /** the frozen shadows need redrawing */ shadowDirty: false };
 
 let started = false;
 export function startStoryLoop() {

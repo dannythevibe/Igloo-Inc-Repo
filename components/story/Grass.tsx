@@ -1,5 +1,6 @@
 import { useMemo } from "react";
 import { useFrame } from "@react-three/fiber";
+import { theme } from "./theme";
 import * as THREE from "three";
 import { REVEAL, GLSL_GROUND_DISCARD } from "./reveal";
 
@@ -62,6 +63,7 @@ export function Grass({ areas, count, sunDir }: { areas: Rect[]; count: number; 
           uBase: { value: new THREE.Color("#2f4a1c") },
           uTip: { value: new THREE.Color("#a7b75a") },
           uDry: { value: new THREE.Color("#b5a46a") },
+          uNight: { value: 0 },
         },
       ]),
       vertexShader: /* glsl */ `
@@ -86,7 +88,7 @@ export function Grass({ areas, count, sunDir }: { areas: Rect[]; count: number; 
           #include <fog_vertex>
         }`,
       fragmentShader: /* glsl */ `
-        uniform vec3 uSun; uniform vec3 uBase; uniform vec3 uTip; uniform vec3 uDry; uniform float uGroundR;
+        uniform vec3 uSun; uniform vec3 uBase; uniform vec3 uTip; uniform vec3 uDry; uniform float uGroundR; uniform float uNight;
         varying float vH; varying float vVar; varying vec3 vRevealW; varying vec3 vN;
         float revealHash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
         #include <fog_pars_fragment>
@@ -96,6 +98,8 @@ export function Grass({ areas, count, sunDir }: { areas: Rect[]; count: number; 
           float lambert = 0.55 + 0.45 * abs(dot(normalize(vN), uSun));
           col *= lambert * (0.75 + vVar * 0.35);
           col += vec3(0.08, 0.1, 0.02) * pow(vH, 3.0);  // light through the tips
+          // by night: dim, cool moonlight
+          col = mix(col, col * vec3(0.09, 0.11, 0.16), uNight);
           gl_FragColor = vec4(col, 1.0);
           #include <tonemapping_fragment>
           #include <colorspace_fragment>
@@ -108,6 +112,7 @@ export function Grass({ areas, count, sunDir }: { areas: Rect[]; count: number; 
 
   useFrame(({ clock }) => {
     mat.uniforms.uTime.value = clock.elapsedTime;
+    mat.uniforms.uNight.value = theme.night;
   });
 
   return <mesh geometry={geo} material={mat} frustumCulled={false} />;

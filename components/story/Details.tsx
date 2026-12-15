@@ -79,7 +79,7 @@ export function ExteriorDetails() {
     along(-36.5, -10.5, 16, 19, 8, 1.6);
     along(-2.5, 17.5, 17, 19.5, 9, 1.6);
     along(-2.5, 6.5, 44, 46.5, 4, 1.5);
-    along(-114, -38.5, 9.5, 12.5, 5.9, 2.2);
+    along(-124, -38.5, 9.5, 12.5, 5.9, 2.2);
 
     // glass balustrades with steel top rails on the terraces
     const glass: B6[] = [];
@@ -101,8 +101,8 @@ export function ExteriorDetails() {
       [-10.5, 27.5, 26.7, 26.8, 13, 13.03],
       [-4.5, 20.5, 20.3, 20.4, 10.5, 10.53],
       [-30.5, -2.5, 44, 44.1, 8, 8.03],
-      [-114, -38.5, 3, 3.08, 6, 6.03],
-      [-114, -38.5, 18, 18.08, 6, 6.03],
+      [-124, -38.5, 3, 3.08, 6, 6.03],
+      [-124, -38.5, 18, 18.08, 6, 6.03],
       [-36.5, -2.5, 30, 30.08, 5, 5.03],
     ];
 
@@ -160,39 +160,6 @@ export function ExteriorDetails() {
 
 // ── lobby ────────────────────────────────────────────────────────────────────
 export function LobbyDetails() {
-  const directory = useMemo(
-    () =>
-      canvasTex(512, 1200, (ctx) => {
-        ctx.fillStyle = "#17181b";
-        ctx.fillRect(0, 0, 512, 1200);
-        ctx.fillStyle = "#efe9de";
-        ctx.font = `600 30px ${MONO}`;
-        ctx.fillText("TOS LABS", 48, 110);
-        ctx.font = `500 20px ${MONO}`;
-        ctx.globalAlpha = 0.55;
-        ctx.fillText("DIRECTORY", 48, 146);
-        ctx.globalAlpha = 1;
-        const row = (y: number, arrow: string, title: string, sub: string) => {
-          ctx.fillStyle = "rgba(239,233,222,0.15)";
-          ctx.fillRect(48, y - 70, 416, 1);
-          ctx.fillStyle = "#efe9de";
-          ctx.font = `400 64px ${SERIF}`;
-          ctx.fillText(title, 48, y);
-          ctx.font = `500 20px ${MONO}`;
-          ctx.globalAlpha = 0.6;
-          ctx.fillText(sub, 48, y + 40);
-          ctx.globalAlpha = 1;
-          ctx.font = `400 64px ${SANS}`;
-          ctx.fillText(arrow, 400, y);
-        };
-        row(330, "←", "About", "THE GALLERY");
-        row(560, "←", "Projects", "THE SERVER ROOM");
-        row(790, "↑", "Reception", "ASK US ANYTHING");
-        ctx.fillStyle = "#d9b26a";
-        ctx.fillRect(48, 1080, 60, 4);
-      }),
-    [],
-  );
   const logo = useMemo(
     () =>
       canvasTex(1024, 256, (ctx) => {
@@ -221,22 +188,13 @@ export function LobbyDetails() {
   const grooves = useMemo(() => {
     const list: B6[] = [];
     // panel joints on the right-hand and back walls
-    for (let z = -13.4; z < 1.4; z += 1.6) list.push([17.46, 17.5, 0, 12.6, z, z + 0.03]);
+    // (skipping the lift openings)
+    for (let z = -13.4; z < 1.4; z += 1.6) if (!((z > -8.45 && z < -6.55) || (z > -5.05 && z < -3.15))) list.push([17.46, 17.5, 0, 12.6, z, z + 0.03]);
     for (let x = -35.5; x < 17; x += 1.6) if (x < -11 || x > 11) list.push([x, x + 0.03, 0, 12.6, -14.38, -14.34]);
     return boxes(list);
   }, []);
   return (
     <group>
-      {/* the directory totem by the entrance */}
-      <group position={[-6.2, 0, -4.2]} rotation={[0, 0.35, 0]}>
-        <mesh position={[0, 1.15, 0]} material={m.dark} castShadow>
-          <boxGeometry args={[0.95, 2.3, 0.16]} />
-        </mesh>
-        <mesh position={[0, 1.2, 0.082]}>
-          <planeGeometry args={[0.85, 2.0]} />
-          <meshStandardMaterial map={directory} emissiveMap={directory} emissive="#ffffff" emissiveIntensity={0.55} roughness={0.4} />
-        </mesh>
-      </group>
       {/* the name, lit, inside the glowing frame on the feature wall */}
       <mesh position={[0, 2.45, -14.14]}>
         <planeGeometry args={[4.4, 1.1]} />

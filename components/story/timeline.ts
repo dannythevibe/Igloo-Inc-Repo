@@ -23,6 +23,13 @@ export const PLAN = {
   gallery: { x0: -112, x1: -38.5, z0: -16, z1: 4, axisZ: -6, wall: 9 },
 };
 export const PAINT = { w: 2.6, h: 3.3, y: 3.1 };
+/**
+ * The lift on the lobby's right-hand wall and the corridor upstairs. The lift car
+ * sits just behind the wall (x > wallX); upstairs, the corridor runs back along -x
+ * to the server-room door at its far end (the same passage the server room starts in).
+ */
+export const LIFT = { wallX: 17.5, z: -7.5, doorW: 1.7, doorH: 2.75, carX0: 18.05, carD: 2.4, carW: 2.3, carH: 2.8, upY: 14 };
+export const CORRIDOR = { x0: -22, x1: 17.5, z: -7.5, w: 3.4, h: 3.2, y: LIFT.upY };
 /** side 1 = the left (+z) wall as you walk in, -1 = the right wall. */
 export const paintingSpot = (i: number) => ({ x: -48 - i * 9.5, side: i % 2 === 0 ? 1 : -1 });
 export const paintingWallZ = (side: number) => (side > 0 ? PLAN.gallery.z1 : PLAN.gallery.z0);
@@ -39,8 +46,12 @@ export const CARD = { radius: 3.3, rise: 1.5, angle: 0.95 };
 // ── beats ────────────────────────────────────────────────────────────────────
 const PSTART = 3.8; // reach the gallery
 const PSTEP = 1.4; // per painting: approach, turn to face, read, turn back
-const GALLERY_END = PSTART + paintings.length * PSTEP + 0.9;
-const SERVER_START = GALLERY_END;
+const PAINTINGS_DONE = PSTART + paintings.length * PSTEP;
+/** the gallery is a dead end: after the last painting, turn round and head back */
+const GALLERY_END = PAINTINGS_DONE + 0.45;
+/** back through the lobby to the lift on the right, up to the corridor, into the server room */
+const LIFT_START = PAINTINGS_DONE + 3.0; // walking up to the lift doors (they open)
+const SERVER_START = LIFT_START + 4.3;
 export const GATE = SERVER_START + 2.3; // the conversation
 const VAULT_START = GATE + 1.5;
 export const B = {
@@ -49,6 +60,14 @@ export const B = {
   lobby: 2.15,
   galleryStart: PSTART,
   galleryEnd: GALLERY_END,
+  /** the lift: doors open as you walk up, in, turn round, doors close, ride up, doors open on the corridor */
+  liftOpen: LIFT_START,
+  liftIn: LIFT_START + 0.55,
+  liftClose: LIFT_START + 0.95,
+  rideStart: LIFT_START + 1.2,
+  rideEnd: LIFT_START + 1.95,
+  liftArrive: LIFT_START + 2.05,
+  corridor: LIFT_START + 2.5,
   serverStart: SERVER_START,
   gate: GATE,
   vaultStart: VAULT_START,
@@ -161,14 +180,28 @@ function desertCam(t: number, aspect: number, out: Pose) {
   path(siteKeys(portrait, heroPos, heroFov, heroShift), t, scrollPose, 50);
   const s = introTime();
   if (s === Infinity || s >= INTRO.done) return copyPose(scrollPose, out);
-  // intro: a distant, high view of the wireframe, slowly pushing in, then the swoop
-  const push = ip(0, INTRO.swoop);
-  introPose.pos.set(0, lerp(78, 58, push), lerp(360, 250, push) * (portrait ? 1.3 : 1));
-  introPose.look.set(0, 24, 0);
-  introPose.fov = portrait ? 40 : 30;
+  // intro: a drone hovering high over the roof while the outlines draw and the building
+  // fills, drifting slowly round; then it swings down and out to the full front view
+  const drift = ip(0, INTRO.swoop);
+  const a = lerp(-0.55, -0.15, drift); // slow orbit
+  const r = lerp(46, 40, drift);
+  const h = (portrait ? 175 : 140) - 12 * drift;
+  const cx = -14;
+  const cz = -10;
+  introPose.pos.set(cx + Math.sin(a) * r, h, cz + Math.cos(a) * r);
+  introPose.look.set(cx, 14, cz - 4);
+  introPose.fov = portrait ? 58 : 42;
   introPose.shift = 0;
-  const k = ip(INTRO.swoop, INTRO.swoop + 1.8);
-  out.pos.lerpVectors(introPose.pos, scrollPose.pos, k);
+  const k = easeInOut(ip(INTRO.swoop, INTRO.swoop + 2.8));
+  if (k <= 0) return copyPose(introPose, out);
+  // arc through a high point in front of the building, so the camera sweeps down and back
+  const ctrl = P(lerp(introPose.pos.x, scrollPose.pos.x, 0.5), h * 0.75, scrollPose.pos.z * 0.85);
+  const u = 1 - k;
+  out.pos
+    .copy(introPose.pos)
+    .multiplyScalar(u * u)
+    .addScaledVector(ctrl, 2 * u * k)
+    .addScaledVector(scrollPose.pos, k * k);
   out.look.lerpVectors(introPose.look, scrollPose.look, k);
   out.fov = lerp(introPose.fov, scrollPose.fov, k);
   out.shift = lerp(0, scrollPose.shift, k);
@@ -309,6 +342,22 @@ export function cameraFor(scene: SceneId, t: number, aspect: number, out: Pose) 
 
 
 let siteCache: { key: string; keys: Key[] } | null = null;
+/** The stop at reception: where the visitor stands, what they face, and the directory board beside the desk. */
+export const RECEPTION = {
+  cam: new THREE.Vector3(0.2, 1.7, -5.4),
+  look: new THREE.Vector3(0.4, 1.45, -10.5),
+  board: { x: 3.5, z: -7.7 },
+};
+
+/** The turn (yaw) that faces a point from the reception stop, relative to facing the desk. */
+export function receptionYawTo(x: number, z: number) {
+  const c = RECEPTION.cam;
+  const d = RECEPTION.look;
+  let a = Math.atan2(x - c.x, z - c.z) - Math.atan2(d.x - c.x, d.z - c.z);
+  a = Math.atan2(Math.sin(a), Math.cos(a));
+  return a;
+}
+
 /** Camera keys for the walk: hero → doors → lobby → lounge → each painting → end door. */
 function siteKeys(portrait: boolean, heroPos: THREE.Vector3, heroFov: number, heroShift: number): Key[] {
   const key = `${portrait}`;
@@ -320,9 +369,10 @@ function siteKeys(portrait: boolean, heroPos: THREE.Vector3, heroFov: number, he
     { t: B.heroHold, pos: heroPos, look: P(heroPos.x, 6, 0), fov: heroFov, shift: heroShift },
     { t: 1.2, pos: P(0, 1.8, 40), look: P(0, 2.6, 0), fov: portrait ? 68 : 55, shift: 0.05 },
     { t: B.doors, pos: P(0, 1.75, 9), look: P(0, 2.0, -6), fov },
-    // through the sliding doors, straight ahead to reception
-    { t: B.lobby, pos: P(0, 1.7, -1.2), look: P(0, 1.45, PLAN.desk.z), fov },
-    { t: 2.6, pos: P(-0.6, 1.7, -2.6), look: P(0, 1.45, PLAN.desk.z), fov },
+    // through the sliding doors, straight up to reception, where the walk stops
+    { t: B.lobby - 0.2, pos: P(0.1, 1.7, -2.6), look: P(0, 1.5, PLAN.desk.z), fov },
+    { t: B.lobby, pos: RECEPTION.cam, look: RECEPTION.look, fov },
+    { t: 2.6, pos: P(-0.9, 1.7, -5.3), look: P(-5, 1.6, -8.5), fov },
     // turn left, past the lounge, into the gallery wing
     { t: 3.1, pos: P(-9, 1.7, -5), look: P(-30, 1.8, g.axisZ), fov },
     { t: 3.5, pos: P(-28, 1.7, g.axisZ), look: P(-60, 2.6, g.axisZ), fov },
@@ -338,8 +388,33 @@ function siteKeys(portrait: boolean, heroPos: THREE.Vector3, heroFov: number, he
     keys.push({ t: a + 1.1, ...read });
     keys.push({ t: a + 1.4, pos: P(x - 3, 1.7, g.axisZ), look: P(x - 16, 2.6, g.axisZ), fov });
   });
-  keys.push({ t: GALLERY_END - 0.45, pos: P(g.x0 + 4, 1.7, g.axisZ), look: P(g.x0 - 11, 1.65, g.axisZ), fov });
-  keys.push({ t: GALLERY_END, pos: P(g.x0 - (PASSAGE.len - (PASSAGE.camZ - PASSAGE.doorZ)), 1.7, g.axisZ), look: P(g.x0 - (PASSAGE.len - (PASSAGE.camZ - PASSAGE.doorZ)) - 15, 1.65, g.axisZ), fov });
+  // the last painting read: turn round and walk back the length of the gallery
+  const last = paintingSpot(paintings.length - 1).x;
+  const lz = LIFT.z;
+  const carX = LIFT.carX0 + 0.08 + LIFT.carD / 2;
+  const upEye = LIFT.upY + 1.7;
+  const hand = PASSAGE.len - (PASSAGE.camZ - PASSAGE.doorZ); // how far into the passage the hand-off is
+  keys.push(
+    { t: PAINTINGS_DONE + 0.25, pos: P(last - 2.5, 1.7, g.axisZ + 0.4), look: P(last - 3, 2.2, g.axisZ + 10), fov },
+    { t: GALLERY_END, pos: P(last - 2, 1.7, g.axisZ + 1.2), look: P(last + 8, 1.9, g.axisZ + 4), fov },
+    { t: GALLERY_END + 0.35, pos: P(last + 2, 1.7, g.axisZ), look: P(last + 20, 2.2, g.axisZ), fov },
+    { t: GALLERY_END + 1.2, pos: P(-30, 1.7, g.axisZ + 0.6), look: P(-8, 1.8, -5), fov },
+    // across the lobby, past the lounge and reception, to the lift on the right
+    { t: B.liftOpen - 0.4, pos: P(2, 1.7, -4.4), look: P(LIFT.wallX, 1.65, lz), fov },
+    { t: B.liftOpen, pos: P(11, 1.7, lz + 0.3), look: P(LIFT.wallX + 4, 1.6, lz), fov },
+    // in, and turn round to face the doors
+    { t: B.liftIn, pos: P(carX, 1.7, lz), look: P(carX + 5, 1.6, lz), fov },
+    { t: B.liftIn + 0.2, pos: P(carX, 1.7, lz), look: P(carX + 0.2, 1.6, lz + 5), fov },
+    { t: B.liftClose, pos: P(carX, 1.7, lz), look: P(carX - 5, 1.6, lz), fov },
+    // the ride (the car follows the camera)
+    { t: B.rideStart, pos: P(carX, 1.7, lz), look: P(carX - 5, 1.6, lz), fov },
+    { t: B.rideEnd, pos: P(carX, upEye, lz), look: P(carX - 5, upEye - 0.1, lz), fov },
+    { t: B.liftArrive, pos: P(carX, upEye, lz), look: P(carX - 5, upEye - 0.1, lz), fov },
+    // out into the corridor of rooms, down to the server room door at the end
+    { t: B.corridor, pos: P(LIFT.wallX - 3, upEye, lz), look: P(CORRIDOR.x0, upEye - 0.1, lz), fov },
+    { t: SERVER_START - 0.5, pos: P(CORRIDOR.x0 + 4, upEye, lz), look: P(CORRIDOR.x0 - 11, upEye - 0.05, lz), fov },
+    { t: SERVER_START, pos: P(CORRIDOR.x0 - hand, upEye, lz), look: P(CORRIDOR.x0 - hand - 15, upEye - 0.05, lz), fov },
+  );
   siteCache = { key, keys };
   return keys;
 }

@@ -1,7 +1,8 @@
-import { useMemo, useRef, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useRef, useSyncExternalStore } from "react";
 import { useFrame, useThree } from "@react-three/fiber";
-import { Environment, Lightformer } from "@react-three/drei";
-import { Bloom, EffectComposer, N8AO, Noise, ToneMapping, Vignette } from "@react-three/postprocessing";
+import { Environment, Lightformer, useProgress } from "@react-three/drei";
+import { Bloom, BrightnessContrast, DepthOfField, EffectComposer, HueSaturation, N8AO, Noise, ToneMapping, Vignette } from "@react-three/postprocessing";
+import type { DepthOfFieldEffect } from "postprocessing";
 import { ToneMappingMode } from "postprocessing";
 import * as THREE from "three";
 import { Desert } from "./Desert";
@@ -10,8 +11,10 @@ import { GreenRoom, Vault } from "./Vault";
 import { LightRig } from "./Lights";
 import { intro } from "./intro";
 import { activeScene, B, cameraFor, type Pose, type SceneId } from "./timeline";
-import { Q, tier } from "./quality";
-import { story, subscribe } from "./store";
+import { HIGH, OFF, Q } from "./quality";
+import { drainUploads, gpu, queueUploads, uploadsIdle, warm, warmNew } from "./warm";
+import { smoothstep, story, subscribe, viewer } from "./store";
+import { theme } from "./theme";
 
 const LOOK: Record<SceneId, { bg: string; fog: [number, number]; mouse: number }> = {
   desert: { bg: "#cfd2d4", fog: [180, 900], mouse: 0.03 },
@@ -32,6 +35,28 @@ function CameraRig() {
     const t = story.t;
     const scene = activeScene(t);
     cameraFor(scene, t, size.width / size.height, pose);
+    // at reception the visitor can look around: turn the view about where they stand,
+    // easing back to straight ahead as they walk on
+    const L = story.look;
+    L.yaw += (L.target - L.yaw) * (1 - Math.exp(-delta * 4));
+    const near = scene === "desert" ? 1 - smoothstep(0.02, 0.25, Math.abs(t - B.lobby)) : 0;
+    if (near > 0 && Math.abs(L.yaw) > 1e-4) {
+      const dx = pose.look.x - pose.pos.x;
+      const dz = pose.look.z - pose.pos.z;
+      const a = L.yaw * near;
+      const c = Math.cos(a);
+      const s2 = Math.sin(a);
+      pose.look.x = pose.pos.x + dx * c + dz * s2;
+      pose.look.z = pose.pos.z - dx * s2 + dz * c;
+    }
+    // automated screenshot runs can place the camera directly
+    const test = (window as unknown as { __tosCam?: { pos: number[]; look: number[]; fov?: number } }).__tosCam;
+    if (test) {
+      pose.pos.fromArray(test.pos);
+      pose.look.fromArray(test.look);
+      pose.fov = test.fov ?? 40;
+      pose.shift = 0;
+    }
 
     // look around a little with the mouse
     const k = 1 - Math.exp(-delta * 3);
@@ -61,13 +86,23 @@ function CameraRig() {
   return null;
 }
 
+const NIGHT_HAZE = new THREE.Color("#0b0e16");
+
 function Atmosphere({ scene }: { scene: SceneId }) {
   const { scene: s } = useThree();
   const look = LOOK[scene];
+  const base = useMemo(() => new THREE.Color(look.bg), [look]);
   useMemo(() => {
     s.background = new THREE.Color(look.bg);
     s.fog = new THREE.Fog(look.bg, look.fog[0], look.fog[1]);
   }, [s, look]);
+  // outside, the haze darkens with the evening
+  useFrame(() => {
+    if (scene !== "desert") return;
+    const n = theme.night;
+    (s.background as THREE.Color).copy(base).lerp(NIGHT_HAZE, n);
+    (s.fog as THREE.Fog).color.copy(base).lerp(NIGHT_HAZE, n);
+  });
   return null;
 }
 
@@ -83,10 +118,10 @@ function SceneEnvironment({ scene }: { scene: SceneId }) {
     );
   return (
     <Environment resolution={128} key="vault">
-      <Lightformer form="rect" intensity={4} color="#7fe9ff" position={[4, 3, 4]} scale={[3, 8, 1]} />
-      <Lightformer form="rect" intensity={4} color="#ff6fb5" position={[-4, -2, 3]} scale={[3, 8, 1]} />
-      <Lightformer form="rect" intensity={2} color="#ffffff" position={[0, 6, -4]} scale={[8, 1, 1]} />
-      <Lightformer form="ring" intensity={3} color="#ffb36b" position={[0, -4, 5]} scale={3} />
+      {/* a plain studio: one big softbox overhead, two tall strips at the sides */}
+      <Lightformer form="rect" intensity={2.4} color="#ffffff" position={[0, 7, -2]} rotation-x={Math.PI / 2} scale={[10, 4, 1]} />
+      <Lightformer form="rect" intensity={2.2} color="#fff1e0" position={[6, 0, 2]} rotation-y={-Math.PI / 2} scale={[2, 10, 1]} />
+      <Lightformer form="rect" intensity={1.2} color="#e8eef6" position={[-6, 0, 0]} rotation-y={Math.PI / 2} scale={[2, 10, 1]} />
     </Environment>
   );
 }
@@ -98,26 +133,55 @@ function SceneEnvironment({ scene }: { scene: SceneId }) {
  */
 function Precompile() {
   const { gl, scene, camera } = useThree();
-  const done = useRef(false);
+  const active = useProgress((p) => p.active);
+  // when to compile next: at the start, then shortly after each batch of streamed assets lands
+  const due = useRef(0);
+  const first = useRef(true);
+  const lastScan = useRef(0);
+  useEffect(() => queueUploads(gl), [gl]);
+  useEffect(() => {
+    if (!active) due.current = performance.now() + 250;
+  }, [active]);
   useFrame(() => {
-    if (done.current || intro.start < 0) return;
-    done.current = true;
-    const hidden: THREE.Object3D[] = [];
-    scene.traverse((o) => {
-      if (!o.visible) {
-        hidden.push(o);
-        o.visible = true;
-      }
-    });
-    // compileAsync gathers the materials right away, then compiles in the background
-    // (in parallel where the browser supports it), so the intro never freezes
-    try {
-      gl.compileAsync(scene, camera).catch(() => {});
-    } finally {
-      hidden.forEach((o) => (o.visible = false));
+    // generous while the loader is up, a sliver of each frame once things move
+    drainUploads(intro.start < 0 ? 40 : 4);
+    if (!intro.assets) return;
+    if (first.current) {
+      // the opening: compile everything in the background, then start the show
+      first.current = false;
+      due.current = 0;
+      Promise.all([warm(gl, scene, camera, scene), uploadsIdle()]).then(() => {
+        if (intro.start < 0) intro.start = performance.now();
+      });
+      // never hold the loader for long, even if a driver is slow to report back
+      window.setTimeout(() => intro.start < 0 && (intro.start = performance.now()), 6000);
+      return;
     }
+    // a few times a second: compile (off-screen) anything that has just appeared
+    const now = performance.now();
+    if (intro.start >= 0 && now - lastScan.current > 300) {
+      lastScan.current = now;
+      warmNew(gl, scene, camera);
+    }
+    if (!due.current || performance.now() < due.current) return;
+    due.current = 0;
+    // (each streamed-in room compiles itself before it's shown: see Warm in Desert.tsx)
+    // anything that just arrived should cast its shadow too (the site redraws the shadows
+    // when it's safe to: see Director in Desert.tsx)
+    viewer.shadowDirty = true;
   });
   return null;
+}
+
+/** A shallow, photographic depth of field on the opening shot; it opens up as you start walking. */
+function HeroFocus() {
+  const ref = useRef<DepthOfFieldEffect>(null);
+  useFrame(() => {
+    const d = ref.current;
+    if (!d) return;
+    d.bokehScale = 2.2 * (1 - Math.min(1, story.t / B.heroHold));
+  });
+  return <DepthOfField ref={ref} worldFocusDistance={110} worldFocusRange={70} bokehScale={2.2} />;
 }
 
 export function Scene() {
@@ -140,13 +204,16 @@ export function Scene() {
 
       {/* ambient occlusion grounds every object (contact shadows in corners and under things);
           it's skipped on phones, where it would cost too much */}
-      <EffectComposer multisampling={Q.multisample} enableNormalPass={false}>
-        <>{Q.ao && scene !== "vault" && <N8AO halfRes quality="performance" aoRadius={scene === "desert" ? 2.2 : 1.2} distanceFalloff={1} intensity={scene === "desert" ? 2.2 : 1.6} />}</>
-        <Bloom mipmapBlur intensity={scene === "desert" ? 0.3 : 0.9} luminanceThreshold={0.95} luminanceSmoothing={0.2} />
+      {!OFF.has("post") && <EffectComposer ref={(c: { inputBuffer?: THREE.WebGLRenderTarget } | null) => void (gpu.target = c?.inputBuffer ?? null)} multisampling={Q.multisample} enableNormalPass={false}>
+        <>{Q.ao && !OFF.has("ao") && scene !== "vault" && <N8AO halfRes quality="performance" aoRadius={scene === "desert" ? 2.2 : 1.2} distanceFalloff={1} intensity={scene === "desert" ? 2.2 : 1.6} />}</>
+        <>{HIGH && scene === "desert" && <HeroFocus />}</>
+        <>{!OFF.has("bloom") && <Bloom mipmapBlur intensity={scene === "desert" ? 0.3 : 0.9} luminanceThreshold={0.95} luminanceSmoothing={0.2} />}</>
+        <BrightnessContrast brightness={0} contrast={0.08} />
+        <HueSaturation hue={0} saturation={0.06} />
         <Noise opacity={0.04} premultiply />
         <Vignette offset={0.25} darkness={scene === "desert" ? 0.4 : 0.7} />
         <ToneMapping mode={ToneMappingMode.AGX} />
-      </EffectComposer>
+      </EffectComposer>}
     </>
   );
 }

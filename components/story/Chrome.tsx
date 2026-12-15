@@ -1,8 +1,32 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
-import { footer, products, studio } from "./content";
+import { footer, products, stats, studio } from "./content";
 import { activeScene, B, GATE, STORY_END } from "./timeline";
 import { emit, smoothstep, story, subscribe } from "./store";
 import { intro, INTRO, introTime } from "./intro";
+import { Moon, Sun } from "lucide-react";
+import { destinationUnits, finishReception, setJump } from "./Reception";
+import { subscribeTheme, theme, toggleTheme } from "./theme";
+
+/** Re-render when day/night flips. */
+export function useNight() {
+  return useSyncExternalStore(subscribeTheme, () => theme.isNight);
+}
+
+/** The day/night toggle (light/dark mode). */
+function ThemeToggle({ className = "" }: { className?: string }) {
+  const night = useNight();
+  return (
+    <button
+      onClick={toggleTheme}
+      aria-label={night ? "Switch to day" : "Switch to night"}
+      title={night ? "Switch to day" : "Switch to night"}
+      className={`relative grid size-9 cursor-pointer place-items-center rounded-full border border-current/20 transition-colors hover:bg-current/10 ${className}`}
+    >
+      <Sun className={`absolute size-4 transition-all duration-500 ${night ? "rotate-90 scale-50 opacity-0" : "rotate-0 scale-100 opacity-100"}`} strokeWidth={1.6} />
+      <Moon className={`absolute size-4 transition-all duration-500 ${night ? "rotate-0 scale-100 opacity-100" : "-rotate-90 scale-50 opacity-0"}`} strokeWidth={1.6} />
+    </button>
+  );
+}
 
 /**
  * Site chrome: the header (with a hamburger menu on mobile), the hero labels
@@ -40,6 +64,8 @@ export const SECTIONS = [
 export function jumpTo(unit: number) {
   if (intro.start >= 0 && introTime() < INTRO.done) intro.skipped = true;
   document.documentElement.style.overflow = "";
+  // going past reception counts as having chosen there
+  if (unit > B.lobby + 0.01) finishReception();
   if (unit > GATE) {
     story.ready = true;
     story.gate = Infinity;
@@ -54,10 +80,23 @@ const Shard = ({ className = "" }: { className?: string }) => (
   </svg>
 );
 
+// where the directory board at reception leads
+destinationUnits.about = B.galleryStart - 0.2;
+destinationUnits.projects = B.serverStart + 0.4;
+destinationUnits.contact = STORY_END + 0.5;
+setJump((u) => jumpTo(u));
+
+/** Go to the TOSL ID page (/id) without a full page load. */
+export function openTOSLID(e?: { preventDefault(): void; metaKey?: boolean; ctrlKey?: boolean }, mode: "create" | "signin" = "create") {
+  if (e?.metaKey || e?.ctrlKey) return; // let new-tab clicks through
+  e?.preventDefault();
+  window.history.pushState({}, "", mode === "signin" ? "/id?mode=signin" : "/id");
+  window.dispatchEvent(new PopStateEvent("popstate"));
+}
+
 // ── header ───────────────────────────────────────────────────────────────────
 export function Header() {
   const [open, setOpen] = useState(false);
-  const scene = useStory(() => activeScene(story.t));
   const section = useStory(() => {
     const t = story.t;
     if (t >= STORY_END - 0.2) return "Contact";
@@ -65,8 +104,7 @@ export function Header() {
     if (t >= B.galleryStart - 0.4) return "About";
     return "Home";
   });
-  const dark = scene === "desert" && section !== "About";
-  const tone = open ? "text-[#f1ece3]" : dark ? "text-[#16171a]" : "text-[#f1ece3]";
+  const tone = "text-white"; // the header reads white everywhere, day or night
 
   useEffect(() => {
     if (!open) return;
@@ -99,23 +137,35 @@ export function Header() {
                 {section === s.label && <span className="absolute inset-x-4 -bottom-0.5 h-px bg-current" />}
               </button>
             ))}
-            <button
-              onClick={() => go(SECTIONS[3].unit)}
-              className={`ml-3 cursor-pointer rounded-full border px-4 py-2 font-lato text-[13px] font-bold transition-colors ${dark ? "border-black/15 hover:bg-black/5" : "border-white/25 hover:bg-white/10"}`}
+            <ThemeToggle className="ml-2" />
+            <a
+              href="/id?mode=signin"
+              onClick={(e) => openTOSLID(e, "signin")}
+              className="ml-3 rounded-full border border-white/40 px-4 py-2 font-lato text-[13px] font-bold text-white transition-colors hover:bg-white/10"
             >
-              Get notified
-            </button>
+              Sign in
+            </a>
           </nav>
+          <div className="flex items-center gap-2 desktop-sm:hidden">
+          <a
+            href="/id?mode=signin"
+            onClick={(e) => openTOSLID(e, "signin")}
+            className={`rounded-full border border-white/40 px-3.5 py-2 font-lato text-[12px] font-bold text-white transition-opacity ${open ? "pointer-events-none opacity-0" : "opacity-100"}`}
+          >
+            Sign in
+          </a>
+          <ThemeToggle />
           <button
             onClick={() => setOpen((o) => !o)}
             aria-label={open ? "Close menu" : "Open menu"}
             aria-expanded={open}
-            className="relative size-10 cursor-pointer desktop-sm:hidden"
+            className="relative size-10 cursor-pointer"
           >
             <span className={`absolute left-2 right-2 h-[1.5px] bg-current transition-transform duration-300 ${open ? "top-1/2 rotate-45" : "top-[14px]"}`} />
             <span className={`absolute left-2 right-2 top-1/2 h-[1.5px] bg-current transition-opacity duration-200 ${open ? "opacity-0" : "opacity-100"}`} />
             <span className={`absolute left-2 right-2 h-[1.5px] bg-current transition-transform duration-300 ${open ? "top-1/2 -rotate-45" : "bottom-[13px]"}`} />
           </button>
+          </div>
         </div>
       </header>
 
@@ -138,6 +188,18 @@ export function Header() {
               <span className="font-mono text-[11px] tracking-[0.2em] opacity-50">0{i + 1}</span>
             </button>
           ))}
+          <a
+            href="/id"
+            onClick={(e) => {
+              setOpen(false);
+              openTOSLID(e);
+            }}
+            style={{ transitionDelay: open ? `${80 + SECTIONS.length * 60}ms` : "0ms" }}
+            className={`mt-6 flex items-center justify-between rounded-full border border-white/20 px-5 py-3.5 transition-all duration-500 ${open ? "translate-y-0 opacity-100" : "translate-y-3 opacity-0"}`}
+          >
+            <span className="font-lato text-[15px] font-bold">Sign in or create a TOSL ID</span>
+            <span aria-hidden>→</span>
+          </a>
         </nav>
         <div className="font-mono text-[11px] uppercase leading-relaxed tracking-[0.18em] opacity-60">
           <p>A subsidiary of {studio.name}</p>
@@ -189,55 +251,29 @@ export function HeroInfo() {
   const s = useIntroSeconds();
   const ui = s >= INTRO.ui;
   const visible = useStory(() => story.t < 0.45);
-  const live = products.filter((p) => p.status === "Live").length;
-  const beta = products.filter((p) => p.status === "Beta").length;
-  const lab = products.filter((p) => p.status === "In the lab").length;
   return (
     <div
-      className={`pointer-events-none fixed inset-x-0 bottom-0 z-30 flex items-end justify-between gap-6 p-5 text-[#16171a] transition-all duration-700 ipad:p-10 ${
+      className={`pointer-events-none fixed inset-x-0 bottom-0 z-30 flex items-end justify-between gap-6 p-5 text-[#16171a] transition-all duration-700 in-data-[theme=night]:text-[#f1ece3] ipad:p-10 ${
         ui && visible ? "translate-y-0 opacity-100" : "translate-y-3 opacity-0"
       }`}
     >
       <div>
         <p className="font-mono text-[10px] uppercase tracking-[0.25em] opacity-70 ipad:text-[11px]">A Subsidiary of The Obsidian Studios</p>
         <h1 className="mt-2 font-instrument-serif text-[56px] leading-[0.9] tracking-[-1.5px] ipad:text-[96px] full-hd:text-[124px]">TOS Labs</h1>
+        <a
+          href="/id"
+          onClick={(e) => openTOSLID(e)}
+          className="pointer-events-auto mt-4 inline-flex items-center gap-2 rounded-full bg-[#16171a] px-5 py-2.5 font-lato text-[13px] font-bold text-[#f1ece3] transition-opacity hover:opacity-85 in-data-[theme=night]:bg-[#f1ece3] in-data-[theme=night]:text-[#16171a] ipad:mt-5"
+        >
+          Get Started
+          <span aria-hidden>→</span>
+        </a>
       </div>
       <div className="grid grid-cols-2 gap-x-6 gap-y-4 ipad:flex ipad:gap-10">
-        <Counter value={products.length} label="Projects" start={ui && visible} />
-        <Counter value={live} label="Live" start={ui && visible} delay={120} />
-        <Counter value={beta} label="In beta" start={ui && visible} delay={240} />
-        <Counter value={lab} label="In the lab" start={ui && visible} delay={360} />
-      </div>
-    </div>
-  );
-}
-
-// ── reception: directions ────────────────────────────────────────────────────
-export function ReceptionCard() {
-  const show = useStory(() => story.t > B.lobby - 0.05 && story.t < B.galleryStart - 0.9);
-  if (!show) return null;
-  return (
-    <div className="fixed inset-x-4 bottom-6 z-30 animate-[card-in_500ms_cubic-bezier(0.22,1,0.36,1)_both] ipad:inset-x-auto ipad:right-10 ipad:bottom-10 ipad:w-[380px]">
-      <div className="rounded-sm border border-black/10 bg-[#f3efe8]/92 p-6 text-[#1b1712] shadow-2xl backdrop-blur-md">
-        <p className="font-mono text-[10px] uppercase tracking-[0.25em] opacity-60">Reception · Directions</p>
-        <p className="mt-2 font-instrument-serif text-[28px] leading-[1.1]">Welcome to TOS Labs. Where would you like to go?</p>
-        <div className="mt-5 flex flex-col gap-2">
-          <button onClick={() => jumpTo(SECTIONS[1].unit)} className="group flex cursor-pointer items-center justify-between rounded-sm border border-black/10 bg-white/60 px-4 py-3 text-left transition-colors hover:bg-white">
-            <span>
-              <span className="block font-lato text-[14px] font-bold">About us</span>
-              <span className="block font-mono text-[10px] uppercase tracking-[0.18em] opacity-55">The Gallery · on your left</span>
-            </span>
-            <span className="transition-transform group-hover:-translate-x-1">←</span>
-          </button>
-          <button onClick={() => jumpTo(SECTIONS[2].unit)} className="group flex cursor-pointer items-center justify-between rounded-sm border border-black/10 bg-white/60 px-4 py-3 text-left transition-colors hover:bg-white">
-            <span>
-              <span className="block font-lato text-[14px] font-bold">Our projects</span>
-              <span className="block font-mono text-[10px] uppercase tracking-[0.18em] opacity-55">The Server Room · past the gallery</span>
-            </span>
-            <span className="transition-transform group-hover:translate-x-1">→</span>
-          </button>
-        </div>
-        <p className="mt-4 font-mono text-[10px] uppercase tracking-[0.2em] opacity-45">Or keep scrolling to take the tour</p>
+        <Counter value={stats.projects} label="Projects" start={ui && visible} />
+        <Counter value={stats.live} label="Live" start={ui && visible} delay={120} />
+        <Counter value={stats.beta} label="In beta" start={ui && visible} delay={240} />
+        <Counter value={stats.lab} label="In the lab" start={ui && visible} delay={360} />
       </div>
     </div>
   );

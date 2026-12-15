@@ -1,10 +1,13 @@
-import { useLayoutEffect, useMemo, useRef } from "react";
+import { Suspense, useLayoutEffect, useMemo, useRef } from "react";
 import { useFrame } from "@react-three/fiber";
 import { Clone, RoundedBox, useGLTF } from "@react-three/drei";
 import * as THREE from "three";
-import { PLAN } from "./timeline";
-import { marbleTexture } from "./textures";
-import { GuardModel } from "./Guard";
+import { LIFT, PLAN } from "./timeline";
+import { viewer } from "./store";
+import { marbleTexture, radialTexture } from "./textures";
+import { DirectoryBoard, goTo } from "./Reception";
+import { FloorMaterial } from "./FloorMaterial";
+import { Person } from "./People";
 import { Repeat } from "./Repeat";
 import { LobbyDetails } from "./Details";
 
@@ -104,13 +107,13 @@ function Sofa({ position, rotation = 0, color = "#cbc4b8" }: { position: [number
   const fabric = useMemo(() => new THREE.MeshStandardMaterial({ color, roughness: 0.95 }), [color]);
   return (
     <group position={position} rotation={[0, rotation, 0]}>
-      <RoundedBox args={[2.6, 0.42, 0.95]} radius={0.08} position={[0, 0.25, 0]} material={fabric} castShadow receiveShadow />
+      <RoundedBox args={[2.6, 0.3, 0.95]} radius={0.08} position={[0, 0.19, 0]} material={fabric} castShadow receiveShadow />
       <RoundedBox args={[2.6, 0.55, 0.22]} radius={0.08} position={[0, 0.65, -0.38]} material={fabric} castShadow />
       {[-1, 1].map((s) => (
         <RoundedBox key={s} args={[0.22, 0.32, 0.95]} radius={0.06} position={[s * 1.25, 0.56, 0]} material={fabric} castShadow />
       ))}
       {[-0.62, 0.62].map((x) => (
-        <RoundedBox key={x} args={[1.18, 0.16, 0.7]} radius={0.06} position={[x, 0.53, 0.08]} material={fabric} />
+        <RoundedBox key={x} args={[1.18, 0.14, 0.7]} radius={0.06} position={[x, 0.4, 0.08]} material={fabric} />
       ))}
     </group>
   );
@@ -142,6 +145,7 @@ export function Lobby() {
       glow: new THREE.MeshBasicMaterial({ color: new THREE.Color(4.5, 3.2, 1.8) }),
       down: new THREE.MeshBasicMaterial({ color: new THREE.Color(4, 3.7, 3.2) }),
       rug: new THREE.MeshStandardMaterial({ color: "#8a8174", roughness: 1 }),
+      pool: new THREE.MeshBasicMaterial({ map: radialTexture(), color: new THREE.Color(0.32, 0.25, 0.16), transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, fog: false }),
       table: new THREE.MeshStandardMaterial({ color: "#2b2a28", roughness: 0.3, metalness: 0.2 }),
     }),
     [floorTex, stoneTex, topTex],
@@ -155,18 +159,26 @@ export function Lobby() {
   }, []);
 
   const downGeo = useMemo(() => new THREE.CircleGeometry(0.09, 16), []);
+  const poolGeo = useMemo(() => new THREE.PlaneGeometry(2.4, 2.4), []);
+  const poolSpots = useMemo(() => downlights.filter((p) => p[1] < 5).map((p) => [p[0], 0.02, p[2]] as [number, number, number]), [downlights]);
   const lobby = useRef<THREE.Group>(null);
   useFrame(({ camera }) => {
     // only worth drawing when it could be seen (inside, or through the glass from close by)
-    if (lobby.current) lobby.current.visible = camera.position.z < 60;
+    if (lobby.current) lobby.current.visible = camera.position.z < 60 && !viewer.upstairs;
   });
 
   const deskW = 8;
   return (
     <group ref={lobby}>
       {/* floor, ceiling, walls */}
-      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[(L.x0 + L.x1) / 2, 0.01, (L.z0 + L.z1) / 2]} material={m.floor} receiveShadow>
+      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[(L.x0 + L.x1) / 2, 0.01, (L.z0 + L.z1) / 2]} receiveShadow>
         <planeGeometry args={[L.x1 - L.x0, L.z1 - L.z0]} />
+        <FloorMaterial color="#a59e92" map={floorTex} mirror={0.28} />
+      </mesh>
+      {/* pools of light on the marble under the reception downlights, and a wash on the slat wall */}
+      <Repeat count={poolSpots.length} at={(i) => poolSpots[i]} rotX={-Math.PI / 2} geometry={poolGeo} material={m.pool} />
+      <mesh position={[0, 2.3, L.z0 + 0.32]} material={m.pool}>
+        <planeGeometry args={[19, 5]} />
       </mesh>
       <mesh rotation={[Math.PI / 2, 0, 0]} position={[(L.x0 + L.x1) / 2, L.h, (L.z0 + L.z1) / 2]} material={m.ceiling} castShadow>
         <planeGeometry args={[L.x1 - L.x0, L.z1 - L.z0]} />
@@ -174,9 +186,19 @@ export function Lobby() {
       <mesh position={[(L.x0 + L.x1) / 2, L.h / 2, L.z0]} material={m.wall} receiveShadow>
         <planeGeometry args={[L.x1 - L.x0, L.h]} />
       </mesh>
-      <mesh position={[L.x1, L.h / 2, (L.z0 + L.z1) / 2]} rotation={[0, -Math.PI / 2, 0]} material={m.wall} receiveShadow>
-        <planeGeometry args={[L.z1 - L.z0, L.h]} />
-      </mesh>
+      {/* right-hand wall, with the openings for the two lifts */}
+      {(() => {
+        const half = LIFT.doorW / 2;
+        const ops = [LIFT.z, LIFT.z + 3.4].map((c) => [c - half, c + half]).sort((a, b) => a[0] - b[0]);
+        const cuts = [L.z0, ...ops.flat(), L.z1];
+        const parts: { z0: number; z1: number; y0: number }[] = [];
+        for (let i = 0; i < cuts.length - 1; i++) parts.push({ z0: cuts[i], z1: cuts[i + 1], y0: i % 2 === 1 ? LIFT.doorH : 0 });
+        return parts.map((p, i) => (
+          <mesh key={i} position={[L.x1, (p.y0 + L.h) / 2, (p.z0 + p.z1) / 2]} rotation={[0, -Math.PI / 2, 0]} material={m.wall} receiveShadow>
+            <planeGeometry args={[p.z1 - p.z0, L.h - p.y0]} />
+          </mesh>
+        ));
+      })()}
       {/* left wall with the wide opening into the gallery */}
       {(() => {
         const g = PLAN.gallery;
@@ -278,10 +300,21 @@ export function Lobby() {
       <mesh position={[0, 0.015, DESK.z + 2.4]} rotation={[-Math.PI / 2, 0, 0]} material={m.glow}>
         <planeGeometry args={[6.5, 0.05]} />
       </mesh>
-      {/* the receptionist */}
-      <group position={[1.4, 0, DESK.z - 1.0]}>
-        <GuardModel outfit="suit" stance={0.6} />
-      </group>
+      {/* the receptionist, and a few visitors */}
+      {/* the directory board beside the desk: the visitor chooses where to go on it */}
+      <DirectoryBoard onChoose={goTo} />
+      <Suspense fallback={null}>
+        <group position={[1.3, 0, DESK.z - 1.0]}>
+          <Person avatar="female_adult_15" motion="f_idle_neutral_01" height={1.68} badge={{ name: "Amara", role: "Reception" }} />
+        </group>
+        {/* perched on the front of the sofa's left cushion, feet on the floor */}
+        <group position={[-24.62, 0, -6.93]}>
+          <Person avatar="female_adult_09" motion="f_sit_chair_idle_neutral_01" height={1.66} seat={0.42} />
+        </group>
+        <group position={[10.5, 0, -1.8]} rotation={[0, -2.2, 0]}>
+          <Person avatar="male_adult_08" motion="m_cell_phone_talk_01" />
+        </group>
+      </Suspense>
       <Plant x={-11.4} z={L.z0 + 1.2} />
       <Plant x={11.4} z={L.z0 + 1.2} />
 

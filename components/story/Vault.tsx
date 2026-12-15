@@ -1,20 +1,19 @@
 import { useLayoutEffect, useMemo, useRef, useSyncExternalStore } from "react";
 import { useFrame } from "@react-three/fiber";
 import { RoundedBox } from "@react-three/drei";
-import { mergeVertices } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { FloorMaterial } from "./FloorMaterial";
 import * as THREE from "three";
 import { products } from "./content";
 import { B, CARD, cardProgress, GREEN_START, helix, STORY_END } from "./timeline";
-import { bump, easeInOut, prog, scrollToUnit, smoothstep, story, subscribe } from "./store";
+import { easeInOut, prog, scrollToUnit, smoothstep, story, subscribe } from "./store";
 import { cardMaterial, dustGeometry, dustMaterial } from "./materials";
-import { cardTexture, greenScreenTexture, puffTexture } from "./textures";
+import { cardTexture, greenScreenTexture } from "./textures";
 import { TosCoin } from "./Coin";
 import { Q } from "./quality";
 
 /**
- * After the flip: the coin hangs on its looping ribbon in the dark, swings
- * through the camera, and the products spiral around a glass column. Then the
+ * After the flip: the coin hangs in the dark, then shrinks into the corner and
+ * rides along while the products turn around a thick steel pillar. Then the
  * drop on its cord into the green terminal room, where the footer lives.
  */
 
@@ -25,121 +24,119 @@ function useFilteredProducts() {
   return useMemo(() => products.map((p, i) => ({ p, i })).filter(({ p }) => filter === "All" || p.category === filter), [filter]);
 }
 
-function glowTexture() {
+/** Brushed-steel grain: fine vertical streaks, used as bump + roughness. */
+function brushedTexture() {
   const c = document.createElement("canvas");
-  c.width = c.height = 256;
+  c.width = 512;
+  c.height = 64;
   const ctx = c.getContext("2d")!;
-  const g = ctx.createRadialGradient(128, 128, 0, 128, 128, 128);
-  g.addColorStop(0, "rgba(255,255,255,1)");
-  g.addColorStop(0.4, "rgba(255,255,255,0.35)");
-  g.addColorStop(1, "rgba(255,255,255,0)");
-  ctx.fillStyle = g;
-  ctx.fillRect(0, 0, 256, 256);
-  return new THREE.CanvasTexture(c);
-}
-
-/** Vertical figure-eight ribbon hanging under the coin. */
-function ribbonCurve(width = 0.95, drop = 2.3) {
-  const pts: THREE.Vector3[] = [];
-  for (let i = 0; i < 160; i++) {
-    const a = (i / 160) * Math.PI * 2;
-    pts.push(new THREE.Vector3(width * Math.sin(2 * a) * 0.5, -1.12 - drop * (1 - Math.cos(a)), 0.25 * Math.sin(a)));
+  ctx.fillStyle = "#808080";
+  ctx.fillRect(0, 0, 512, 64);
+  let s = 7;
+  const r = () => ((s = (s * 9301 + 49297) % 233280) / 233280);
+  for (let i = 0; i < 1400; i++) {
+    const v = 90 + r() * 80;
+    ctx.fillStyle = `rgba(${v},${v},${v},${0.25 + r() * 0.35})`;
+    ctx.fillRect(r() * 512, 0, 0.6 + r() * 1.4, 64);
   }
-  return new THREE.CatmullRomCurve3(pts, true);
+  const t = new THREE.CanvasTexture(c);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.repeat.set(3, 1);
+  return t;
 }
 
-/** A flat band that follows the curve and slowly twists, like a lanyard. */
-function ribbonGeometry(curve: THREE.CatmullRomCurve3, segments = 700, width = 0.11) {
-  const frames = curve.computeFrenetFrames(segments, true);
-  const pos: number[] = [];
-  const uv: number[] = [];
-  const idx: number[] = [];
-  const dir = new THREE.Vector3();
-  for (let i = 0; i <= segments; i++) {
-    const u = i / segments;
-    const p = curve.getPointAt(u);
-    const a = u * Math.PI * 4;
-    const n = frames.normals[i % segments];
-    const b = frames.binormals[i % segments];
-    dir.copy(b).multiplyScalar(Math.cos(a)).addScaledVector(n, Math.sin(a)).multiplyScalar(width / 2);
-    pos.push(p.x + dir.x, p.y + dir.y, p.z + dir.z, p.x - dir.x, p.y - dir.y, p.z - dir.z);
-    uv.push(u, 0, u, 1);
-    if (i < segments) {
-      const k = i * 2;
-      idx.push(k, k + 1, k + 2, k + 1, k + 3, k + 2);
-    }
-  }
-  const g = new THREE.BufferGeometry();
-  g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
-  g.setAttribute("uv", new THREE.Float32BufferAttribute(uv, 2));
-  g.setIndex(idx);
-  g.computeVertexNormals();
-  return g;
-}
+const PILLAR_R = 0.62;
 
-function Ribbon({ colorRef }: { colorRef: React.MutableRefObject<THREE.Color> }) {
-  const geo = useMemo(() => ribbonGeometry(ribbonCurve()), []);
-  const mat = useRef<THREE.MeshPhysicalMaterial>(null);
-  useFrame(() => {
-    if (mat.current) mat.current.emissive.copy(colorRef.current);
-  });
+/** The spine the projects turn around: one thick, machined steel pillar. */
+function Pillar() {
+  const top = 7;
+  const bottom = -(products.length * CARD.rise + 7);
+  const h = top - bottom;
+  const brushed = useMemo(brushedTexture, []);
+  const steel = useMemo(() => {
+    const t = brushed.clone();
+    t.repeat.set(3, h / 2);
+    t.needsUpdate = true;
+    return new THREE.MeshPhysicalMaterial({ color: "#d4d7db", metalness: 0.85, roughness: 0.42, roughnessMap: t, bumpMap: t, bumpScale: 0.6, clearcoat: 0.25, clearcoatRoughness: 0.5, envMapIntensity: 1.8 });
+  }, [brushed, h]);
+  const dark = useMemo(() => new THREE.MeshStandardMaterial({ color: "#3a3c40", metalness: 1, roughness: 0.45 }), []);
+  const collar = useMemo(() => new THREE.MeshPhysicalMaterial({ color: "#d6d8db", metalness: 1, roughness: 0.18, clearcoat: 0.6 }), []);
+  // one machined collar at each project's height, plus a few in the dark above and below
+  const levels = useMemo(() => {
+    const out: number[] = [];
+    for (let y = 3; y > bottom + 2; y -= CARD.rise) out.push(y);
+    return out;
+  }, [bottom]);
   return (
-    <mesh geometry={geo}>
-      <meshPhysicalMaterial ref={mat} color="#dfe5ee" metalness={1} roughness={0.12} iridescence={1} iridescenceIOR={1.6} clearcoat={1} emissiveIntensity={1.2} side={THREE.DoubleSide} />
-    </mesh>
+    <group>
+      <mesh material={steel} position={[0, (top + bottom) / 2, 0]}>
+        <cylinderGeometry args={[PILLAR_R, PILLAR_R, h, 72, 1, true]} />
+      </mesh>
+      {levels.map((y, i) => (
+        <group key={i} position={[0, y - CARD.rise / 2, 0]}>
+          {/* shadow gap, then a raised collar with a bolt ring */}
+          <mesh material={dark}>
+            <cylinderGeometry args={[PILLAR_R - 0.015, PILLAR_R - 0.015, 0.05, 72, 1, true]} />
+          </mesh>
+          <mesh material={collar} position={[0, 0.09, 0]}>
+            <cylinderGeometry args={[PILLAR_R + 0.05, PILLAR_R + 0.05, 0.12, 72]} />
+          </mesh>
+          {Array.from({ length: 12 }, (_, k) => {
+            const a = (k / 12) * Math.PI * 2;
+            return (
+              <mesh key={k} material={dark} position={[Math.cos(a) * (PILLAR_R + 0.052), 0.09, Math.sin(a) * (PILLAR_R + 0.052)]} rotation={[0, -a, Math.PI / 2]}>
+                <cylinderGeometry args={[0.018, 0.018, 0.012, 10]} />
+              </mesh>
+            );
+          })}
+        </group>
+      ))}
+    </group>
   );
 }
 
-function Column() {
-  const ref = useRef<THREE.InstancedMesh>(null);
-  const top = 7;
-  const bottom = -(products.length * CARD.rise + 7);
-  const count = Math.floor((top - bottom) / 0.2) * 2;
-  const geo = useMemo(() => {
-    // a rounded crystal: a subdivided icosahedron, gently dented, smooth-shaded
-    // weld the shared corners first, otherwise the normals stay faceted
-    const g = mergeVertices(new THREE.IcosahedronGeometry(1, 3).deleteAttribute("normal").deleteAttribute("uv"));
-    const p = g.attributes.position as THREE.BufferAttribute;
-    const v = new THREE.Vector3();
-    for (let i = 0; i < p.count; i++) {
-      v.fromBufferAttribute(p, i);
-      const k = 1 + 0.18 * Math.sin(v.x * 3.1 + v.y * 2.3) * Math.cos(v.z * 2.7);
-      v.multiplyScalar(k);
-      v.y *= 1.6;
-      p.setXYZ(i, v.x, v.y, v.z);
-    }
-    g.computeVertexNormals();
-    return g;
-  }, []);
-  useLayoutEffect(() => {
-    const o = new THREE.Object3D();
-    let s = 21;
-    const r = () => ((s = (s * 9301 + 49297) % 233280) / 233280);
-    let i = 0;
-    for (let y = top; y > bottom && i < count; y -= 0.2) {
-      for (let k = 0; k < 2 && i < count; k++, i++) {
-        const a = y * 1.7 + k * Math.PI + r() * 0.6;
-        const rad = 0.25 + r() * 0.35;
-        o.position.set(Math.cos(a) * rad, y, Math.sin(a) * rad);
-        o.rotation.set(r() * 6, r() * 6, r() * 6);
-        const sc = 0.16 + r() * 0.3;
-        o.scale.set(sc * (0.7 + r()), sc * (0.6 + r() * 0.8), sc * (0.7 + r()));
-        o.updateMatrix();
-        ref.current?.setMatrixAt(i, o.matrix);
-      }
-    }
-    if (ref.current) {
-      ref.current.count = i;
-      ref.current.instanceMatrix.needsUpdate = true;
-    }
-  }, [count, bottom]);
-  useFrame(({ clock }) => {
-    if (ref.current) ref.current.rotation.y = clock.elapsedTime * 0.12;
+/** A calm, deep backdrop: graphite at the top, near-black below, with one soft pool of light behind the pillar. */
+function Backdrop() {
+  const ref = useRef<THREE.Mesh>(null);
+  const mat = useMemo(
+    () =>
+      new THREE.ShaderMaterial({
+        side: THREE.BackSide,
+        depthWrite: false,
+        depthTest: false,
+        uniforms: { uTop: { value: new THREE.Color("#25272c") }, uMid: { value: new THREE.Color("#111215") }, uLow: { value: new THREE.Color("#050506") }, uPool: { value: new THREE.Color("#3a3631") } },
+        vertexShader: /* glsl */ `
+          varying vec3 vDir;
+          void main() {
+            vDir = normalize(position);
+            gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+          }`,
+        fragmentShader: /* glsl */ `
+          uniform vec3 uTop, uMid, uLow, uPool;
+          varying vec3 vDir;
+          float hash(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
+          void main() {
+            vec3 d = normalize(vDir);
+            vec3 col = d.y > 0.0 ? mix(uMid, uTop, smoothstep(0.0, 0.8, d.y)) : mix(uMid, uLow, smoothstep(0.0, 0.6, -d.y));
+            // soft light pool straight ahead, behind the pillar
+            float pool = pow(max(dot(d, normalize(vec3(0.0, 0.05, -1.0))), 0.0), 18.0);
+            col += uPool * pool * 0.9;
+            // dither so the gradient never bands
+            col += (hash(gl_FragCoord.xy) - 0.5) / 255.0;
+            gl_FragColor = vec4(col, 1.0);
+          }`,
+      }),
+    [],
+  );
+  useFrame(({ camera }) => {
+    if (!ref.current) return;
+    ref.current.position.copy(camera.position);
+    ref.current.visible = story.t < B.greenStart + 0.8; // the green room keeps its own dark
   });
   return (
-    <instancedMesh ref={ref} args={[geo, undefined, count]} frustumCulled={false}>
-      <meshPhysicalMaterial color="#dcd8ec" metalness={0.6} roughness={0.05} iridescence={1} iridescenceIOR={1.8} iridescenceThicknessMinimum={120} iridescenceThicknessMaximum={820} clearcoat={1} clearcoatRoughness={0.03} envMapIntensity={1.6} />
-    </instancedMesh>
+    <mesh ref={ref} material={mat} renderOrder={-10} frustumCulled={false}>
+      <sphereGeometry args={[50, 48, 24]} />
+    </mesh>
   );
 }
 
@@ -219,91 +216,68 @@ function points(color: string, count: number, box: THREE.Vector3, center: THREE.
 
 export function Vault({ visible }: { visible: boolean }) {
   const coin = useRef<THREE.Group>(null);
-  const ribbon = useRef<THREE.Group>(null);
-  const ribbonColor = useRef(new THREE.Color("#2a6dff"));
   const projects = useRef<THREE.Group>(null);
-  const glow = useMemo(glowTexture, []);
-  const puff = useMemo(puffTexture, []);
-  const sparks = useMemo(() => points("#9fe7ff", 500, new THREE.Vector3(14, 10, 10), new THREE.Vector3(0, -1, 0), 0.28, 0.8, new THREE.Vector3(0.03, 0.08, 0), 0.3, true, 2), []);
-  const gold = useMemo(() => points("#ffcf7a", 260, new THREE.Vector3(12, 9, 8), new THREE.Vector3(0, -1.5, 0), 0.22, 0.8, new THREE.Vector3(-0.02, 0.05, 0), 0.4, true, 4), []);
-  const warm = useMemo(() => points("#d9b58a", 4000, new THREE.Vector3(18, 9, 10), new THREE.Vector3(0, -0.5, -3), 0.22, 0.0, new THREE.Vector3(1.4, 0.1, 0.2), 0.5, false, 6), []);
-  const swarmA = useMemo(() => points("#ff5fb8", 1600, new THREE.Vector3(4, products.length * CARD.rise + 12, 4), new THREE.Vector3(0, -(products.length * CARD.rise) / 2, COLUMN_Z), 0.18, 0.9, new THREE.Vector3(0, -0.25, 0), 0.55, true, 8), []);
-  const swarmB = useMemo(() => points("#55e6ff", 1600, new THREE.Vector3(4, products.length * CARD.rise + 12, 4), new THREE.Vector3(0, -(products.length * CARD.rise) / 2, COLUMN_Z), 0.18, 0.9, new THREE.Vector3(0, 0.2, 0), 0.6, true, 9), []);
-  const warmPuffs = useRef<THREE.Group>(null);
-  const haze = useRef<THREE.SpriteMaterial>(null);
+  // a few slow, pale motes for depth; nothing coloured
+  const motes = useMemo(() => points("#d8d2c8", 420, new THREE.Vector3(16, products.length * CARD.rise + 14, 14), new THREE.Vector3(0, -(products.length * CARD.rise) / 2, -6), 0.07, 0.35, new THREE.Vector3(0, 0.04, 0), 0.2, true, 8), []);
+  const follow = useMemo(() => ({ pos: new THREE.Vector3(), q: new THREE.Quaternion(), fwd: new THREE.Vector3(), right: new THREE.Vector3(), up: new THREE.Vector3(), tmp: new THREE.Vector3(), started: false }), []);
 
-  useFrame(({ clock }) => {
+  useFrame(({ clock, camera, size }, dt) => {
     const time = clock.elapsedTime;
     const t = story.t;
-    for (const s of [sparks, gold, warm, swarmA, swarmB]) s.mat.uniforms.uTime.value = time;
-
-    // ribbon colour drifts from electric blue to copper, as in the reference
-    ribbonColor.current.set("#1f5cff").lerp(new THREE.Color("#ff6a2a"), smoothstep(B.vaultStart + 0.8, B.dust, t)).multiplyScalar(0.6 + 0.4 * Math.sin(time * 1.5) ** 2);
+    motes.mat.uniforms.uTime.value = time;
+    motes.mat.uniforms.uOpacity.value = 0.35 * smoothstep(B.vaultStart, B.vaultStart + 0.8, t);
 
     const c = coin.current;
     if (c) {
+      // where the coin hangs on its own, at the start of the scene
       const face = easeInOut(prog(t, B.vaultStart, B.coinFace));
-      const pass = easeInOut(prog(t, B.dust + 0.35, B.pass + 0.55));
-      c.position.set(Math.sin(time * 0.5) * 0.05, Math.sin(time * 0.8) * 0.06 + pass * 0.6, pass * 5.6);
-      c.rotation.set(pass * 1.3, (1 - face) * (Math.PI / 2) + Math.sin(time * 0.45) * 0.22 * face, Math.sin(time * 0.3) * 0.05);
-      c.visible = t < B.pass + 0.55;
+      const hx = Math.sin(time * 0.5) * 0.05;
+      const hy = Math.sin(time * 0.8) * 0.06;
+      // ...and where it rides along with you: small, up in the corner, a step behind
+      const cam = camera as THREE.PerspectiveCamera;
+      const dist = 3.2;
+      const halfH = Math.tan(THREE.MathUtils.degToRad(cam.fov / 2)) * dist;
+      const halfW = halfH * (size.width / size.height);
+      follow.fwd.set(0, 0, -1).applyQuaternion(cam.quaternion);
+      follow.right.set(1, 0, 0).applyQuaternion(cam.quaternion);
+      follow.up.set(0, 1, 0).applyQuaternion(cam.quaternion);
+      follow.tmp
+        .copy(cam.position)
+        .addScaledVector(follow.fwd, dist)
+        .addScaledVector(follow.right, halfW * 0.78)
+        .addScaledVector(follow.up, halfH * 0.6 + Math.sin(time * 0.9) * 0.03);
+      const k = 1 - Math.exp(-Math.min(dt, 0.1) * 4); // trails slightly behind the scroll
+      if (!follow.started) follow.pos.copy(follow.tmp);
+      follow.started = true;
+      follow.pos.lerp(follow.tmp, k);
+
+      const ride = easeInOut(prog(t, B.dust + 0.3, B.projects));
+      c.position.set(hx, hy, 0).lerp(follow.pos, ride);
+      c.scale.setScalar(THREE.MathUtils.lerp(1, 0.13, ride));
+      // facing: turns from edge-on to face, then idly spins while riding along
+      c.rotation.set(0, (1 - face) * (Math.PI / 2) + Math.sin(time * 0.45) * 0.22 * face + ride * time * 0.6, Math.sin(time * 0.3) * 0.05);
+      if (ride > 0) {
+        // ease into facing the camera, so it reads the same from wherever you are
+        follow.q.copy(cam.quaternion).multiply(c.quaternion);
+        c.quaternion.slerp(follow.q, ride);
+      }
+      // hands over to the green room's own coin
+      c.visible = t < B.greenStart + 0.4;
     }
-    const arrive = smoothstep(B.vaultStart, B.vaultStart + 0.8, t);
-    const unspool = smoothstep(B.vaultStart + 0.15, B.vaultStart + 1.2, t);
-    sparks.mat.uniforms.uOpacity.value = 0.8 * arrive;
-    gold.mat.uniforms.uOpacity.value = 0.8 * arrive;
-    if (haze.current) haze.current.opacity = 0.85 * arrive;
-    const r = ribbon.current;
-    if (r && c) {
-      r.position.copy(c.position);
-      const tight = smoothstep(B.coinFace, B.dust + 0.2, t);
-      r.scale.set((1 - tight * 0.45) * Math.max(0.001, unspool), (1 + tight * 0.15) * Math.max(0.001, unspool), 1);
-      r.rotation.y = Math.sin(time * 0.35) * 0.4;
-      r.visible = c.visible;
-    }
-    // warm dust blooms behind the coin
-    const dustAmt = bump(t, B.dust, 0.55);
-    warm.mat.uniforms.uOpacity.value = dustAmt * 0.85;
-    warmPuffs.current?.children.forEach((s, i) => {
-      const m = (s as THREE.Sprite).material as THREE.SpriteMaterial;
-      m.opacity = dustAmt * 0.22;
-      m.rotation = time * 0.04 * (i % 2 ? 1 : -1);
-      s.position.x = ((i * 2.7 + time * 0.6) % 22) - 11;
-    });
     if (projects.current) projects.current.visible = t > B.pass - 0.5;
   });
 
   return (
     <group visible={visible}>
-
-      {/* teal haze behind everything */}
-      <sprite position={[0, -0.5, -14]} scale={[40, 26, 1]}>
-        <spriteMaterial ref={haze} map={glow} color="#1a4d52" transparent opacity={0} depthWrite={false} />
-      </sprite>
-
+      <Backdrop />
       {/* real refraction costs a full extra render, so only while this scene is live */}
       <TosCoin ref={coin} glass={visible && Q.glass} />
-      <group ref={ribbon}>
-        <Ribbon colorRef={ribbonColor} />
-      </group>
-
-      <points geometry={sparks.geo} material={sparks.mat} frustumCulled={false} />
-      <points geometry={gold.geo} material={gold.mat} frustumCulled={false} />
-      <points geometry={warm.geo} material={warm.mat} frustumCulled={false} />
-      <group ref={warmPuffs}>
-        {Array.from({ length: 10 }, (_, i) => (
-          <sprite key={i} position={[i * 2 - 10, -1 + (i % 3) * 0.8, -4 - (i % 4)]} scale={[7, 5, 1]}>
-            <spriteMaterial map={puff} color="#c9a273" transparent opacity={0} depthWrite={false} />
-          </sprite>
-        ))}
-      </group>
+      <points geometry={motes.geo} material={motes.mat} frustumCulled={false} />
 
       <group ref={projects}>
         <group position={[0, 0, COLUMN_Z]}>
-          <Column />
+          <Pillar />
         </group>
-        <points geometry={swarmA.geo} material={swarmA.mat} frustumCulled={false} />
-        <points geometry={swarmB.geo} material={swarmB.mat} frustumCulled={false} />
         <Cards />
       </group>
     </group>
@@ -345,6 +319,8 @@ export function GreenRoom({ visible }: { visible: boolean }) {
       coin.current.position.y = 9 - u * 7.3;
       coin.current.rotation.y = time * 0.5;
     }
+    // the cord only exists in the green room: from up in the projects it would hang under the coin
+    if (cord.current) cord.current.visible = story.t > GREEN_START - 0.2;
     if (cord.current && coin.current) {
       const top = 30;
       const bottom = coin.current.position.y + 0.85;

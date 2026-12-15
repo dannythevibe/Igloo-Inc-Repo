@@ -1,9 +1,10 @@
 import { useLayoutEffect, useMemo, useRef } from "react";
 import { useFrame, useThree } from "@react-three/fiber";
 import * as THREE from "three";
-import { activeScene, B, CARD, cardProgress, coinFlip, PLAN, SERVER, type FlipState } from "./timeline";
+import { activeScene, B, CARD, cardProgress, coinFlip, CORRIDOR, LIFT, PLAN, SERVER, type FlipState } from "./timeline";
 import { smoothstep, story, viewer } from "./store";
-import { Q } from "./quality";
+import { OFF, Q } from "./quality";
+import { theme } from "./theme";
 
 /**
  * One light rig for the whole site. The number and type of lights never
@@ -14,7 +15,7 @@ import { Q } from "./quality";
  *   1 ambient · 1 hemisphere · 1 sun (shadows) · 1 spot · 6 points
  */
 
-const POINTS = 6;
+const POINTS = OFF.has("points") ? 3 : 6;
 const SUN = new THREE.Vector3(-0.55, 0.75, 0.6).normalize();
 const PZ = SERVER.presenterZ;
 const G = PLAN.gallery;
@@ -30,6 +31,8 @@ export function LightRig() {
   const { scene } = useThree();
   const flip = useMemo<FlipState>(() => ({ pos: new THREE.Vector3(), rotX: 0, rotY: 0, scale: 0.09, dark: 0 }), []);
   const tmp = useMemo(() => new THREE.Color(), []);
+  const DAY_SUN = useMemo(() => new THREE.Color("#fff1dc"), []);
+  const MOON = useMemo(() => new THREE.Color("#8ea6dc"), []);
 
   useLayoutEffect(() => {
     const s = sun.current;
@@ -53,31 +56,57 @@ export function LightRig() {
     let amb = { i: 0, c: "#ffffff" };
     let hem = { i: 0, sky: "#ffffff", ground: "#000000" };
     let sunI = 0;
-    let spotOn = { i: 0, pos: [0, 0, 0] as [number, number, number], target: [0, 0, 0] as [number, number, number], color: "#ffffff" };
+    let spotOn = { i: 0, pos: [0, 0, 0] as [number, number, number], target: [0, 0, 0] as [number, number, number], color: "#ffffff", distance: 16, angle: 0.5 };
+    const n = theme.night;
 
     if (sc === "desert") {
-      sunI = 3.0;
+      // by night the sun becomes a cool, faint moon (same direction, so the frozen shadows still hold)
+      sunI = 3.0 + (0.5 - 3.0) * n;
       // weights: in the lobby vs. in the gallery wing
       const inside = viewer.inside ? 1 : 0;
-      const gw = inside * (1 - smoothstep(-40, -33, cam.x));
-      const lw = inside * (1 - gw);
-      hem = { i: 0.35, sky: "#dfe6ee", ground: "#b49a74" };
-      amb = { i: 0.15 * lw + 0.42 * gw, c: "#fff1df" };
-      // lobby: reception, lounge, the bright side, and the mouth of the gallery
-      set.push({ pos: [0, 3.9, -8.5], color: "#ffd8a8", intensity: 16 * lw, distance: 14, decay: 1.7 });
-      set.push({ pos: [-24, 6, -5], color: "#ffe2bf", intensity: 14 * lw, distance: 18, decay: 1.6 });
-      set.push({ pos: [8, 7, -4], color: "#ffe9cf", intensity: 10 * lw + 4 * (1 - inside) * smoothstep(40, 10, cam.z), distance: 18, decay: 1.6 });
-      // gallery: three soft lights travel with the visitor
-      for (let i = 0; i < 3; i++) {
-        const x = Math.min(G.x1 - 2, cam.x - 4 - i * 10);
-        set.push({ pos: [x, 8.5, G.axisZ + (i % 2 ? 4 : -4)], color: "#ffe8cc", intensity: 26 * gw, distance: 22, decay: 1.6 });
+      // up in the lift or on the corridor floor
+      const uw = inside * smoothstep(2.4, 6, cam.y);
+      const inCar = inside && cam.x > LIFT.carX0 + 0.1;
+      const gw = inside * (1 - smoothstep(-40, -33, cam.x)) * (1 - uw);
+      const lw = Math.max(0, inside * (1 - gw) - uw);
+      hem = n < 0.5 ? { i: 0.35 - 0.46 * n, sky: "#dfe6ee", ground: "#b49a74" } : { i: 0.12 + 0.02 * (1 - n), sky: "#3a4c74", ground: "#1c1915" };
+      amb = { i: 0.15 * lw + 0.42 * gw + 0.3 * uw + 0.05 * n * (1 - inside), c: n > 0.5 && !inside ? "#8a9ccc" : "#fff1df" };
+      if (inside) {
+        // lobby: reception, lounge, the bright side, and the mouth of the gallery
+        set.push({ pos: [0, 3.9, -8.5], color: "#ffd8a8", intensity: 16 * lw, distance: 14, decay: 1.7 });
+        set.push({ pos: [-24, 6, -5], color: "#ffe2bf", intensity: 14 * lw, distance: 18, decay: 1.6 });
+      } else {
+        // outside at night: the lit entrance and the glow spilling onto the forecourt and lawns
+        set.push({ pos: [0, 5.2, 7.5], color: "#ffc985", intensity: 60 * n, distance: 26, decay: 1.6 });
+        set.push({ pos: [-20, 7, 16], color: "#ffd59e", intensity: 34 * n, distance: 30, decay: 1.5 });
+        // the facade washed from below
+        spotOn = { i: 900 * n, pos: [-8, 0.6, 22], target: [-8, 26, -2], color: "#ffd8a6", distance: 70, angle: 0.75 };
+      }
+      if (inCar) {
+        // the lift car's ceiling light, riding with the visitor
+        set.push({ pos: [cam.x, cam.y + 0.95, cam.z], color: "#fff0dc", intensity: 7, distance: 5, decay: 1.5 });
+      } else {
+        set.push({ pos: [8, 7, -4], color: "#ffe9cf", intensity: 10 * lw + 4 * (1 - inside) * smoothstep(40, 10, cam.z), distance: 18, decay: 1.6 });
+      }
+      if (uw > 0.5) {
+        // the corridor: three ceiling lights travel ahead of the visitor
+        for (let i = 0; i < 3; i++) {
+          const x = THREE.MathUtils.clamp(cam.x - 1.5 - i * 5, CORRIDOR.x0 + 1, CORRIDOR.x1 - 1);
+          set.push({ pos: [x, CORRIDOR.y + CORRIDOR.h - 0.3, CORRIDOR.z], color: "#ffe9d2", intensity: 12 * uw, distance: 9, decay: 1.6 });
+        }
+      } else {
+        // gallery: three soft lights travel with the visitor
+        for (let i = 0; i < 3; i++) {
+          const x = Math.min(G.x1 - 2, cam.x - 4 - i * 10);
+          set.push({ pos: [x, 8.5, G.axisZ + (i % 2 ? 4 : -4)], color: "#ffe8cc", intensity: 26 * gw, distance: 22, decay: 1.6 });
+        }
       }
     } else if (sc === "server") {
       coinFlip(t, flip);
       const room = 1 - flip.dark;
       amb = { i: 0.38 * room, c: "#c9d6ee" };
       hem = { i: 0.45 * room, sky: "#dfe8ff", ground: "#20262f" };
-      spotOn = { i: 70 * room, pos: [1.4, 3.4, PZ + 4], target: [0, 1.3, PZ], color: "#f1f4ff" };
+      spotOn = { i: 70 * room, pos: [1.4, 3.4, PZ + 4], target: [0, 1.3, PZ], color: "#f1f4ff", distance: 16, angle: 0.5 };
       set.push({ pos: [0, 2.4, PZ - 2], color: "#4d86ff", intensity: 16 * room, distance: 9 });
       for (let i = 0; i < 3; i++) {
         const z = Math.max(PZ + 2, Math.min(-2, cam.z - 2 - i * 7));
@@ -93,9 +122,11 @@ export function LightRig() {
       const green = smoothstep(B.greenStart - 0.4, B.greenStart + 0.6, t);
       const y = -cardProgress(t) * CARD.rise;
       amb = { i: 0.15 * (1 - green) + 0.1 * green, c: green > 0.5 ? "#7dffb0" : "#ffffff" };
-      set.push({ pos: [3, 2, 4], color: "#9fd8ff", intensity: 18 * (1 - green), distance: 20 });
-      set.push({ pos: [-3, -1, 3], color: "#ff9a5a", intensity: 10 * (1 - green), distance: 16 });
-      set.push({ pos: [0, y, -8], color: "#c58bff", intensity: 12 * (t > B.pass - 0.5 ? 1 : 0) * (1 - green), distance: 10 });
+      // the coin's coloured key lights give way to plain white light on the steel pillar
+      const proj = smoothstep(B.pass - 0.5, B.projects, t);
+      set.push({ pos: [3, 2, 4], color: "#9fd8ff", intensity: 18 * (1 - green) * (1 - proj * 0.85), distance: 20 });
+      set.push({ pos: [-3, -1, 3], color: "#ff9a5a", intensity: 10 * (1 - green) * (1 - proj), distance: 16 });
+      set.push({ pos: [2.6, y + 1.6, -5.4], color: "#fff2e2", intensity: 22 * proj * (1 - green), distance: 14 });
       set.push({ pos: [0, B.greenY + 4, 2], color: "#4dff8a", intensity: 16 * green, distance: 18 });
     }
 
@@ -106,10 +137,15 @@ export function LightRig() {
       hemi.current.color.set(hem.sky);
       hemi.current.groundColor.set(hem.ground);
     }
-    if (sun.current) sun.current.intensity = sunI;
+    if (sun.current) {
+      sun.current.intensity = sunI;
+      sun.current.color.copy(DAY_SUN).lerp(MOON, sc === "desert" ? n : 0);
+    }
     const sp = spot.current;
     if (sp) {
       sp.intensity = spotOn.i;
+      sp.distance = spotOn.distance;
+      sp.angle = spotOn.angle;
       sp.position.set(...spotOn.pos);
       sp.target.position.set(...spotOn.target);
       sp.target.updateMatrixWorld();
@@ -144,6 +180,7 @@ export function LightRig() {
         shadow-mapSize={[Q.shadowMap, Q.shadowMap]}
         shadow-bias={-0.0004}
         shadow-normalBias={0.06}
+        shadow-radius={3.5}
         shadow-camera-left={-110}
         shadow-camera-right={110}
         shadow-camera-top={80}

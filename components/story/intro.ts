@@ -9,19 +9,21 @@ import { clamp01, easeInOut } from "./store";
  * Scrolling is held until it finishes; any wheel/touch skips to the end.
  */
 export const INTRO = {
-  frame: 0.0, // frame + tiny wireframe in the distance
-  wire: 0.5, // outlines draw in, plexus spreads
-  fill: 1.6, // building fills solid from the top
-  ground: 2.4, // ground, road and garden ripple outward
-  swoop: 3.3, // camera dives into the full scene
-  lift: 5.0, // panels lift, hover, settle
-  ui: 5.8, // interface types in
-  done: 7.2,
+  frame: 0.0, // frame + the empty site, seen from the drone
+  wire: 0.4, // outlines trace themselves in, edge by edge
+  fill: 3.4, // building fills solid from the top
+  ground: 4.3, // ground, road and garden ripple outward
+  swoop: 5.2, // camera dives into the full scene
+  lift: 7.1, // panels lift, hover, settle
+  ui: 7.9, // interface types in
+  done: 9.3,
 } as const;
 
 export const intro = {
   /** performance.now() when the sequence started, or -1 while loading. */
   start: -1,
+  /** The opening shot's assets are in; the intro starts once their shaders are compiled. */
+  assets: false,
   skipped: false,
   /** 0..1 asset loading progress for the loader bar. */
   loaded: 0,

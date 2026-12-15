@@ -1,13 +1,16 @@
+import "./fastTextures";
 import { Suspense, useEffect, useState } from "react";
 import { PerformanceMonitor } from "@react-three/drei";
 import { Canvas } from "@react-three/fiber";
 import * as THREE from "three";
 import { Scene } from "./Scene";
 import { Overlays } from "./Overlays";
-import { GATE, TOTAL_UNITS } from "./timeline";
+import { TOTAL_UNITS } from "./timeline";
 import { startStoryLoop, story } from "./store";
-import { Q } from "./quality";
+import { budgetDpr, OFF } from "./quality";
 import { intro, INTRO, introTime } from "./intro";
+import { startTheme } from "./theme";
+import { syncGate } from "./Reception";
 
 /**
  * TOS Labs story site.
@@ -20,12 +23,22 @@ import { intro, INTRO, introTime } from "./intro";
  */
 export function Experience() {
   // resolution adapts to the device: it steps down when frames drop and back up when there is headroom
-  const [dpr, setDpr] = useState<number>(Q.dpr);
+  const [dpr, setDpr] = useState<number>(budgetDpr);
+  useEffect(() => {
+    const onResize = () => setDpr((d) => Math.min(d, budgetDpr()));
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+  }, []);
   useEffect(() => {
     // automated screenshot runs set this flag to skip the conversation gate
-    if ((window as unknown as { __tosUnlock?: boolean }).__tosUnlock) story.ready = true;
-    if (!story.ready) story.gate = GATE;
+    if ((window as unknown as { __tosUnlock?: boolean }).__tosUnlock) {
+      story.ready = true;
+      story.reception = "done";
+    }
+    // scroll is held at reception (until they choose), then at the server-room conversation
+    syncGate();
     startStoryLoop();
+    startTheme();
 
     // hold the page still during the intro; any scroll, swipe, tap or key skips it
     window.scrollTo(0, 0);
@@ -52,13 +65,21 @@ export function Experience() {
 
   return (
     <>
-      <div className="fixed inset-0 z-0 bg-[#c4c3bf]">
-        <Canvas flat shadows={{ type: THREE.PCFShadowMap }} dpr={[1, dpr]} camera={{ fov: 52, near: 0.05, far: 2000, position: [26, 1.7, 56] }} gl={{ antialias: false, powerPreference: "high-performance" }}>
+      <div className="fixed inset-0 z-0 bg-[#c4c3bf] transition-colors duration-1000 in-data-[theme=night]:bg-[#0c0d11]">
+        <Canvas flat shadows={OFF.has("shadows") ? false : { type: OFF.has("pcf") ? THREE.BasicShadowMap : THREE.PCFShadowMap }} dpr={dpr} camera={{ fov: 52, near: 0.05, far: 2000, position: [26, 1.7, 56] }} gl={{ antialias: false, powerPreference: "high-performance" }} onCreated={({ gl, scene }) => {
+            (window as unknown as { __tosScene: unknown }).__tosScene = scene;
+            // three checks every shader for errors by reading its log, which forces the
+            // browser to finish compiling right then and freezes the page for seconds.
+            // Skipping it lets shaders compile in the background.
+            gl.debug.checkShaderErrors = import.meta.env.DEV;
+            (window as unknown as { __tosGL: unknown }).__tosGL = gl;
+          }}>
+          {/* resolution only ever steps down (twice at most): stepping back up and down
+              again rebuilds every buffer and shows as a hitch */}
           <PerformanceMonitor
-            flipflops={4}
-            onDecline={() => setDpr((d) => Math.max(0.85, +(d - 0.2).toFixed(2)))}
-            onIncline={() => setDpr((d) => Math.min(Q.dpr, +(d + 0.15).toFixed(2)))}
-            onFallback={() => setDpr(0.85)}
+            flipflops={2}
+            onDecline={() => setDpr((d) => Math.max(0.6, +(d * 0.85).toFixed(2)))}
+            onFallback={() => setDpr((d) => Math.max(0.6, +(d * 0.85).toFixed(2)))}
           />
           <Suspense fallback={null}>
             <Scene />

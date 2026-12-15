@@ -508,3 +508,34 @@ export function sunStripesTexture() {
   ctx.fillRect(0, 0, 512, 512);
   return tex(c, undefined, false);
 }
+
+/** Soft round falloff: light pools, glows. White on transparent, used additively. */
+export function radialTexture() {
+  const [c, ctx] = canvas(256);
+  const g = ctx.createRadialGradient(128, 128, 0, 128, 128, 128);
+  g.addColorStop(0, "rgba(255,255,255,1)");
+  g.addColorStop(0.35, "rgba(255,255,255,0.45)");
+  g.addColorStop(1, "rgba(255,255,255,0)");
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, 256, 256);
+  return tex(c, undefined, false);
+}
+
+/** A beam of light: bright at the source, fading along its length and at its sides. */
+export function shaftTexture() {
+  const [c, ctx] = canvas(128, 512);
+  const along = ctx.createLinearGradient(0, 0, 0, 512);
+  along.addColorStop(0, "rgba(255,255,255,0.9)");
+  along.addColorStop(1, "rgba(255,255,255,0)");
+  ctx.fillStyle = along;
+  ctx.fillRect(0, 0, 128, 512);
+  const side = ctx.createLinearGradient(0, 0, 128, 0);
+  side.addColorStop(0, "rgba(0,0,0,1)");
+  side.addColorStop(0.3, "rgba(0,0,0,0)");
+  side.addColorStop(0.7, "rgba(0,0,0,0)");
+  side.addColorStop(1, "rgba(0,0,0,1)");
+  ctx.globalCompositeOperation = "destination-out";
+  ctx.fillStyle = side;
+  ctx.fillRect(0, 0, 128, 512);
+  return tex(c, undefined, false);
+}
