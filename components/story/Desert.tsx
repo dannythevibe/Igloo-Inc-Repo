@@ -25,6 +25,7 @@ import { Upstairs } from "./Upstairs";
 import { ChristmasTree, Snow } from "./Winter";
 import { season } from "./season";
 import { ExteriorDetails } from "./Details";
+import { Birds, Lagoon, Roadside, Skyline, Traffic } from "./Life";
 
 /**
  * The site, as one continuous space: the brutalist lab on its landscaped plot
@@ -472,7 +473,9 @@ function groundHeight(x: number, z: number) {
   const site = smoothstep(1, 1.6, inSite);
   let h = 0.35 * Math.sin(x * 0.05 + z * 0.03) + 0.2 * Math.sin(x * 0.13 - z * 0.08);
   h += smoothstep(140, 380, Math.hypot(x, z)) * (6 * Math.sin(x * 0.017 + 1.3) * Math.sin(z * 0.02) + 6);
-  return h * site;
+  // behind the lab the land runs down a beach into the lagoon (Life.tsx)
+  const beach = smoothstep(-150, -232, z);
+  return h * site * (1 - beach) + (0.6 - 3.4 * smoothstep(-185, -232, z)) * beach;
 }
 
 function useTiled(id: string, res: "1k" | "2k" = "1k") {
@@ -858,8 +861,18 @@ function People() {
           <Stroller avatar="male_adult_03" motion="m_walk_neutral_01" path={[[-42, 35.4], [42, 35.4], [42, 36.0], [-42, 36.0]]} speed={1.25} phase={0.15} />
           <Stroller avatar="female_adult_09" motion="f_walk_neutral_01" path={[[-42, 35.9], [42, 35.9], [42, 35.3], [-42, 35.3]]} speed={1.15} phase={0.62} height={1.66} />
           <Stroller avatar="male_adult_08" motion="m_walk_neutral_01" path={[[-60, 46.5], [60, 46.5], [60, 47.2], [-60, 47.2]]} speed={1.35} phase={0.4} />
+          <Stroller avatar="female_adult_15" motion="f_walk_neutral_01" path={[[42, 34.9], [-42, 34.9], [-42, 35.5], [42, 35.5]]} speed={1.1} phase={0.33} height={1.64} />
+          <Stroller avatar="male_adult_14" motion="m_walk_neutral_01" path={[[60, 47.6], [-60, 47.6], [-60, 47.0], [60, 47.0]]} speed={1.3} phase={0.8} />
+          <Stroller avatar="female_adult_09" motion="f_walk_neutral_01" path={[[-60, 47.3], [60, 47.3], [60, 46.8], [-60, 46.8]]} speed={1.2} phase={0.05} height={1.68} />
           <group position={[-24.2, 0, 35.1]} rotation={[0, Math.PI * 0.85, 0]}>
             <Person avatar="male_adult_14" motion="m_cell_phone_talk_01" />
+          </group>
+          {/* two friends catching up by the gate */}
+          <group position={[4.3, 0, 34.6]} rotation={[0, -Math.PI / 2 + 0.3, 0]}>
+            <Person avatar="male_adult_08" motion="m_gestic_talk_neutral_01" />
+          </group>
+          <group position={[5.5, 0, 34.9]} rotation={[0, Math.PI / 2 + 0.2, 0]}>
+            <Person avatar="female_adult_15" motion="f_idle_neutral_01" height={1.65} />
           </group>
         </group>
         </Warm>
@@ -1043,23 +1056,6 @@ function Air() {
   );
 }
 
-function Mountains() {
-  const geo = useMemo(() => {
-    const g = new THREE.PlaneGeometry(1600, 90, 200, 16);
-    const p = g.attributes.position as THREE.BufferAttribute;
-    for (let i = 0; i < p.count; i++) {
-      const x = p.getX(i);
-      const v = (p.getY(i) + 45) / 90;
-      const ridge = 34 + 22 * Math.sin(x * 0.009) + 11 * Math.sin(x * 0.031 + 1) + 5 * Math.sin(x * 0.09);
-      p.setY(i, v * ridge);
-    }
-    g.computeVertexNormals();
-    return g;
-  }, []);
-  const mat = useMemo(() => withReveal(new THREE.MeshStandardMaterial({ color: "#a89580", roughness: 1 }), "ground"), []);
-  return <mesh geometry={geo} material={mat} position={[0, -2, -560]} />;
-}
-
 /**
  * Mounts its children only once the intro has played, so they never compete
  * with it. Then one at a time, so the rooms are never all built in the same frame.
@@ -1129,7 +1125,9 @@ export function Desert({ visible }: { visible: boolean }) {
         <Ground />
         <Site />
         {!OFF.has("skyclouds") && <SkyClouds />}
-        <Mountains />
+        {/* Lagos across the water: the lagoon, the city's towers and a bridge (Life.tsx) */}
+        <Lagoon />
+        <Skyline />
         {!OFF.has("air") && <Air />}
         {!OFF.has("plexus") && <Plexus />}
         <Director />
@@ -1144,6 +1142,9 @@ export function Desert({ visible }: { visible: boolean }) {
         </Suspense>
         <Suspense fallback={null}>
           {!OFF.has("people") && <Warm><People /></Warm>}
+        </Suspense>
+        <Suspense fallback={null}>
+          {!OFF.has("traffic") && <Warm><Traffic /><Birds /><Roadside /></Warm>}
         </Suspense>
         <Suspense fallback={null}>
           {!OFF.has("vegetation") && <Warm><Vegetation /></Warm>}
