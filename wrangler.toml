@@ -3,9 +3,9 @@ main = "worker.js"
 compatibility_date = "2024-09-23"
 account_id = "730f4300ada352c5cc0d09bae58f6729"
 
-# Custom domains (the toslabs.space zone lives on this Cloudflare account).
-# Add { pattern = "toslabs.space", custom_domain = true } once its old DNS record is gone.
+# Custom domains (the toslabs.space zone lives on this Cloudflare account)
 routes = [
+  { pattern = "toslabs.space", custom_domain = true },
   { pattern = "www.toslabs.space", custom_domain = true },
 ]
 
@@ -19,6 +19,5 @@ run_worker_first = ["/", "/index.html", "/id", "/id/*", "/account", "/account/*"
 #   npx wrangler secret put DATABASE_URL
 [vars]
 NEON_AUTH_BASE_URL = ""
-# The one address search engines should see. Leave empty until toslabs.space itself is attached,
-# then set to "toslabs.space" so www and workers.dev forward there.
-CANONICAL_HOST = ""
+# The one address search engines should see: www and workers.dev forward here.
+CANONICAL_HOST = "toslabs.space"
