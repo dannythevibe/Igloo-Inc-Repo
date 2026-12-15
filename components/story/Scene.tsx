@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useSyncExternalStore } from "react";
 import { useFrame, useThree } from "@react-three/fiber";
 import { Environment, Lightformer, useProgress } from "@react-three/drei";
-import { Bloom, BrightnessContrast, DepthOfField, EffectComposer, HueSaturation, N8AO, Noise, ToneMapping, Vignette } from "@react-three/postprocessing";
+import { Bloom, BrightnessContrast, DepthOfField, EffectComposer, HueSaturation, N8AO, Noise, SMAA, ToneMapping, Vignette } from "@react-three/postprocessing";
 import type { DepthOfFieldEffect } from "postprocessing";
 import { ToneMappingMode } from "postprocessing";
 import * as THREE from "three";
@@ -222,6 +222,8 @@ export function Scene() {
         <Noise opacity={0.04} premultiply />
         <Vignette offset={0.25} darkness={scene === "desert" ? 0.4 : 0.7} />
         <ToneMapping mode={ToneMappingMode.AGX} />
+        {/* edge smoothing for the tiers without multisampling (cheap, and it ends the stair-stepped edges) */}
+        <>{Q.multisample === 0 && !OFF.has("smaa") && <SMAA />}</>
       </EffectComposer>}
     </>
   );

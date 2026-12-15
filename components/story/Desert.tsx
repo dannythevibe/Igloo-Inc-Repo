@@ -286,7 +286,7 @@ function useOutlines(boxes: { c: THREE.Vector3; geo: THREE.BufferGeometry }[]) {
 function Building() {
   const tex = useTiled("concrete_wall_008", RES);
   const concrete = useMemo(
-    () => withReveal(new THREE.MeshStandardMaterial({ ...tex, color: "#d8d2c8", roughness: 1, normalScale: new THREE.Vector2(0.8, 0.8) }), "building"),
+    () => withReveal(weathered(new THREE.MeshStandardMaterial({ ...tex, color: "#d8d2c8", roughness: 1, normalScale: new THREE.Vector2(0.8, 0.8) })), "building"),
     [tex],
   );
   const glass = useMemo(() => withReveal(new THREE.MeshPhysicalMaterial({ color: "#2a3438", metalness: 0.1, roughness: 0.04, clearcoat: 1, transparent: true, opacity: 0.42, envMapIntensity: 1.4 }), "building"), []);
@@ -465,6 +465,91 @@ function Entrance() {
   );
 }
 
+
+// ── surface ageing (shader patches; they run before the reveal's own) ───────
+const NOISE_GLSL = /* glsl */ `
+  float wHash(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+  float wNoise(vec2 p){ vec2 i = floor(p), f = fract(p); f = f*f*(3.0-2.0*f);
+    return mix(mix(wHash(i), wHash(i+vec2(1,0)), f.x), mix(wHash(i+vec2(0,1)), wHash(i+vec2(1,1)), f.x), f.y); }
+  float wFbm(vec2 p){ float a = 0.5, s = 0.0; for (int i = 0; i < 4; i++){ s += a * wNoise(p); p *= 2.03; a *= 0.5; } return s; }
+`;
+
+/**
+ * Concrete that has lived through Lagos rainy seasons: rain streaks running down
+ * from every ledge, broad weather stains, grime splashed up from the ground and
+ * a faint green bloom of algae at the foot of the walls. World-space, so no two
+ * panels look the same and nothing tiles.
+ */
+function weathered<T extends THREE.MeshStandardMaterial>(mat: T): T {
+  mat.onBeforeCompile = (sh) => {
+    sh.vertexShader = sh.vertexShader
+      .replace("#include <common>", "#include <common>\nvarying vec3 vAgeW;\nvarying vec3 vAgeN;")
+      .replace("#include <worldpos_vertex>", `#include <worldpos_vertex>
+        { vec4 aw = vec4(transformed, 1.0);
+          #ifdef USE_INSTANCING
+            aw = instanceMatrix * aw;
+          #endif
+          vAgeW = (modelMatrix * aw).xyz; vAgeN = normalize(mat3(modelMatrix) * objectNormal); }`);
+    sh.fragmentShader = sh.fragmentShader
+      .replace("#include <common>", "#include <common>\nvarying vec3 vAgeW;\nvarying vec3 vAgeN;\n" + NOISE_GLSL)
+      .replace(
+        "#include <roughnessmap_fragment>",
+        `#include <roughnessmap_fragment>
+        {
+          vec3 w = vAgeW;
+          vec3 an = abs(normalize(vAgeN));
+          float across = an.x > an.z ? w.z : w.x;           // the horizontal axis along this face
+          bool up = an.y > 0.6;
+          // broad stains
+          float stain = wFbm(vec2(across, w.y) * 0.09 + w.x * 0.013);
+          // streaks: thin vertical runs, strongest just under each storey line (every ~4.5 m)
+          float drip = pow(wNoise(vec2(across * 2.6, w.y * 0.06)), 3.0);
+          float ledge = 1.0 - fract(w.y / 4.5);
+          float streak = drip * smoothstep(0.15, 1.0, ledge) * (up ? 0.0 : 1.0);
+          // grime splashed up from the ground, and a green tinge where it stays damp
+          float foot = 1.0 - smoothstep(0.0, 1.6 + 0.8 * wNoise(vec2(across * 0.4, 3.0)), w.y);
+          vec3 age = vec3(1.0);
+          age *= mix(0.86, 1.08, stain);
+          age *= 1.0 - 0.32 * streak;
+          age = mix(age, age * vec3(0.72, 0.78, 0.66), foot * 0.55);
+          age *= up ? 0.92 : 1.0;                            // roofs and ledge tops catch the dirt
+          diffuseColor.rgb *= age;
+          roughnessFactor = clamp(roughnessFactor - streak * 0.18 - foot * 0.1, 0.4, 1.0);
+        }`,
+      );
+  };
+  mat.customProgramCacheKey = () => "tos-weathered-1";
+  return mat;
+}
+
+/** Sand without visible repeats: a second, rotated sample at another scale, blended by noise, plus drifts of colour. */
+function untiled<T extends THREE.MeshStandardMaterial>(mat: T): T {
+  mat.onBeforeCompile = (sh) => {
+    sh.vertexShader = sh.vertexShader
+      .replace("#include <common>", "#include <common>\nvarying vec2 vSandW;")
+      .replace("#include <worldpos_vertex>", "#include <worldpos_vertex>\nvSandW = (modelMatrix * vec4(transformed, 1.0)).xz;");
+    sh.fragmentShader = sh.fragmentShader
+      .replace("#include <common>", "#include <common>\nvarying vec2 vSandW;\n" + NOISE_GLSL)
+      .replace(
+        "#include <map_fragment>",
+        `#ifdef USE_MAP
+          float pick = smoothstep(0.35, 0.65, wFbm(vSandW * 0.035));
+          mat2 rot = mat2(0.8, -0.6, 0.6, 0.8);
+          vec4 a = texture2D(map, vMapUv);
+          vec4 b = texture2D(map, rot * vMapUv * 0.43 + 0.37);
+          vec4 sampledDiffuseColor = mix(a, b, pick);
+          // dunes of slightly different sand, and darker, firmer ground near the road
+          float drift = wFbm(vSandW * 0.012 + 4.0);
+          sampledDiffuseColor.rgb *= mix(0.88, 1.1, drift);
+          sampledDiffuseColor.rgb *= mix(vec3(1.0), vec3(0.9, 0.86, 0.8), smoothstep(70.0, 46.0, abs(vSandW.y - 41.0)) * 0.6);
+          diffuseColor *= sampledDiffuseColor;
+        #endif`,
+      );
+  };
+  mat.customProgramCacheKey = () => "tos-sand-1";
+  return mat;
+}
+
 // ── ground, road, walkway, garden ────────────────────────────────────────────
 const SITE = { road: [37, 45] as const, walkW: 2.6, lawnZ: [11.5, 34] as const, half: 46 };
 
@@ -515,7 +600,7 @@ function Ground() {
     g.computeVertexNormals();
     return g;
   }, []);
-  const mat = useMemo(() => withReveal(new THREE.MeshStandardMaterial({ ...sand, color: "#e3cfad", roughness: 1 }), "ground"), [sand]);
+  const mat = useMemo(() => withReveal(untiled(new THREE.MeshStandardMaterial({ ...sand, color: "#e3cfad", roughness: 1 })), "ground"), [sand]);
   return <mesh geometry={geo} material={mat} receiveShadow />;
 }
 

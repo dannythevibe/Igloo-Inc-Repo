@@ -37,9 +37,9 @@ export const tier: Tier = detect();
 export const isTouch = typeof window !== "undefined" && window.matchMedia("(pointer: coarse)").matches;
 
 const TABLE = {
-  low: { pixels: 0.8e6, dpr: 1, shadowMap: 1024, reflections: false, glass: false, ao: false, particles: 0.3, grass: 0.25, multisample: 0, bloom: true, texRes: "1k", hdri: "1k", clouds: 0.5 },
-  medium: { pixels: 2.2e6, dpr: 1.35, shadowMap: 1024, reflections: false, glass: false, ao: false, particles: 0.6, grass: 0.5, multisample: 0, bloom: true, texRes: "1k", hdri: "1k", clouds: 0.75 },
-  high: { pixels: 4.5e6, dpr: 1.6, shadowMap: 2048, reflections: true, glass: true, ao: true, particles: 1, grass: 0.8, multisample: 2, bloom: true, texRes: "2k", hdri: "1k", clouds: 1 },
+  low: { pixels: 0.8e6, dpr: 1, shadowMap: 2048, reflections: false, glass: false, ao: false, particles: 0.3, grass: 0.25, multisample: 0, bloom: true, texRes: "1k", hdri: "1k", clouds: 0.5 },
+  medium: { pixels: 2.2e6, dpr: 1.35, shadowMap: 2048, reflections: false, glass: false, ao: true, particles: 0.6, grass: 0.5, multisample: 0, bloom: true, texRes: "1k", hdri: "1k", clouds: 0.75 },
+  high: { pixels: 4.5e6, dpr: 1.6, shadowMap: 4096, reflections: true, glass: true, ao: true, particles: 1, grass: 0.8, multisample: 2, bloom: true, texRes: "2k", hdri: "1k", clouds: 1 },
 } as const;
 
 export const Q = TABLE[tier];

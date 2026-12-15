@@ -47,25 +47,49 @@ const merge = (parts: THREE.BufferGeometry[]) => {
 type Kind = "danfo" | "sedan" | "suv" | "keke";
 type Body = { paint: THREE.BufferGeometry; accent?: THREE.BufferGeometry; glass: THREE.BufferGeometry; trim: THREE.BufferGeometry; head: THREE.BufferGeometry; tail: THREE.BufferGeometry; wheels: [number, number, number][]; wheelR: number; len: number; wid: number };
 
+/**
+ * A side profile (x along the vehicle, y up) extruded across its width with
+ * rounded edges, the bottom edge arched over each wheel.
+ */
+function profile(pts: [number, number][], width: number, arches: { x: number; r: number }[] = [], base = 0, bevel = 0.05) {
+  const sh = new THREE.Shape();
+  // the outline runs rear-bottom → up the back → over the roof → down the front → along the bottom
+  sh.moveTo(pts[0][0], pts[0][1]);
+  for (const [x, y] of pts.slice(1)) sh.lineTo(x, y);
+  // bottom edge, front to rear, arching over the wheels
+  [...arches].sort((p, q) => q.x - p.x).forEach(({ x, r }) => {
+    sh.lineTo(x + r, base);
+    sh.absarc(x, base, r, 0, Math.PI, false);
+    sh.lineTo(x - r, base);
+  });
+  sh.lineTo(pts[0][0], pts[0][1]);
+  const g = new THREE.ExtrudeGeometry(sh, { depth: width - 2 * bevel, bevelEnabled: bevel > 0, bevelThickness: bevel, bevelSize: bevel, bevelSegments: 3, curveSegments: 10 });
+  g.translate(0, 0, -(width - 2 * bevel) / 2);
+  return g.toNonIndexed();
+}
+
 /** Vehicles are modelled facing +x, centred on x = 0, sitting on y = 0. */
 function vehicle(kind: Kind): Body {
   if (kind === "danfo") {
-    // a yellow commercial minibus with the two black bands
-    const L = 4.7, W = 1.86, H = 2.05, r = 0.33;
+    // a yellow commercial minibus: flat sides, a short sloped nose, the two black bands, a window band
+    const W = 1.86, r = 0.34, base = 0.42;
+    const wheels: [number, number, number][] = [[1.5, r, 0.8], [1.5, r, -0.8], [-1.45, r, 0.8], [-1.45, r, -0.8]];
+    const arches = [{ x: 1.5, r: r + 0.07 }, { x: -1.45, r: r + 0.07 }];
     return {
-      len: L, wid: W, wheelR: r,
-      paint: merge([box(L, H - 0.42, W, 0, 0.42 + (H - 0.42) / 2, 0, 0.16)]),
-      accent: merge([box(L + 0.01, 0.1, W + 0.01, 0, 0.95, 0), box(L + 0.01, 0.1, W + 0.01, 0, 1.22, 0)]),
-      glass: merge([box(L - 0.9, 0.5, W + 0.02, -0.25, 1.62, 0), box(0.04, 0.62, W - 0.2, L / 2 + 0.005, 1.58, 0)]),
+      len: 4.75, wid: W, wheelR: r,
+      paint: profile([[-2.36, base], [-2.38, 1.98], [-2.24, 2.08], [1.82, 2.08], [2.28, 1.38], [2.38, 1.02], [2.37, base]], W, arches, base),
+      accent: merge([box(4.66, 0.1, W + 0.012, -0.03, 0.98, 0), box(4.66, 0.1, W + 0.012, -0.03, 1.24, 0)]),
+      glass: profile([[-2.16, 1.38], [-2.16, 1.86], [1.78, 1.86], [2.24, 1.36]], W + 0.02, [], 1.36, 0.02),
       trim: merge([
-        box(0.14, 0.26, W + 0.04, L / 2 + 0.02, 0.5, 0, 0.05), box(0.14, 0.26, W + 0.04, -L / 2 - 0.02, 0.5, 0, 0.05),
-        box(L * 0.82, 0.05, W - 0.3, -0.1, H + 0.06, 0), // roof rack
-        ...[-1.4, -0.4, 0.6].map((x) => box(0.05, 0.08, W - 0.3, x, H + 0.04, 0)),
-        box(0.3, 0.12, 0.05, L / 2 - 0.3, 1.55, W / 2 + 0.08), box(0.3, 0.12, 0.05, L / 2 - 0.3, 1.55, -W / 2 - 0.08), // mirrors
+        box(0.14, 0.24, W + 0.04, 2.42, 0.56, 0, 0.05), box(0.14, 0.24, W + 0.04, -2.42, 0.56, 0, 0.05),
+        box(0.06, 0.3, 1.0, 2.4, 0.84, 0), // grille
+        box(3.4, 0.05, W - 0.3, -0.2, 2.16, 0), ...[-1.6, -0.5, 0.6].map((x) => box(0.05, 0.1, W - 0.3, x, 2.13, 0)), // roof rack
+        box(0.08, 0.26, 0.06, 2.1, 1.62, W / 2 + 0.12), box(0.08, 0.26, 0.06, 2.1, 1.62, -W / 2 - 0.12),
+        box(0.03, 0.13, 0.52, 2.5, 0.42, 0), box(0.03, 0.13, 0.52, -2.5, 0.42, 0),
       ]),
-      head: merge([box(0.04, 0.16, 0.34, L / 2 + 0.01, 0.82, 0.62), box(0.04, 0.16, 0.34, L / 2 + 0.01, 0.82, -0.62)]),
-      tail: merge([box(0.04, 0.34, 0.14, -L / 2 - 0.01, 0.95, 0.78), box(0.04, 0.34, 0.14, -L / 2 - 0.01, 0.95, -0.78)]),
-      wheels: [[1.45, r, 0.84], [1.45, r, -0.84], [-1.4, r, 0.84], [-1.4, r, -0.84]],
+      head: merge([box(0.05, 0.17, 0.32, 2.4, 0.86, 0.66), box(0.05, 0.17, 0.32, 2.4, 0.86, -0.66)]),
+      tail: merge([box(0.04, 0.36, 0.14, -2.39, 1.0, 0.8), box(0.04, 0.36, 0.14, -2.39, 1.0, -0.8)]),
+      wheels,
     };
   }
   if (kind === "keke") {
@@ -87,21 +111,30 @@ function vehicle(kind: Kind): Body {
     };
   }
   const suv = kind === "suv";
-  const L = suv ? 4.85 : 4.6, W = suv ? 1.92 : 1.8, low = suv ? 0.98 : 0.74, cab = suv ? 0.74 : 0.56, base = suv ? 0.36 : 0.3, r = suv ? 0.38 : 0.32;
-  const top = base + low;
-  const cabL = suv ? 3.0 : 2.45, cabX = suv ? -0.35 : -0.25;
+  const W = suv ? 1.92 : 1.8, r = suv ? 0.38 : 0.32, base = suv ? 0.4 : 0.34;
+  const fx = suv ? 1.45 : 1.38, rx = suv ? -1.5 : -1.42;
+  const arches = [{ x: fx, r: r + 0.06 }, { x: rx, r: r + 0.06 }];
+  const body: [number, number][] = suv
+    ? [[-2.4, base], [-2.43, 1.06], [-2.36, 1.72], [-2.18, 1.82], [0.72, 1.82], [1.46, 1.2], [2.28, 1.08], [2.44, 0.86], [2.42, base]]
+    : [[-2.26, base], [-2.32, 0.78], [-2.18, 1.0], [-1.4, 1.03], [-0.78, 1.43], [0.42, 1.45], [1.26, 1.03], [2.18, 0.88], [2.33, 0.64], [2.3, base]];
+  const win: [number, number][] = suv
+    ? [[-2.3, 1.2], [-2.24, 1.7], [0.68, 1.72], [1.36, 1.2]]
+    : [[-1.32, 1.06], [-0.74, 1.4], [0.4, 1.42], [1.18, 1.06]];
+  const hy = suv ? 0.96 : 0.74, ty = suv ? 1.2 : 0.9, L = suv ? 4.88 : 4.64;
   return {
     len: L, wid: W, wheelR: r,
-    paint: merge([box(L, low, W, 0, base + low / 2, 0, 0.2), box(cabL - 0.3, 0.07, W - 0.28, cabX, top + cab - 0.02, 0, 0.03)]),
-    glass: merge([box(cabL, cab, W - 0.22, cabX, top + cab / 2 - 0.02, 0, 0.16)]),
+    paint: profile(body, W, arches, base),
+    glass: profile(win, W + 0.02, [], win[0][1], 0.02),
     trim: merge([
-      box(0.12, 0.2, W + 0.02, L / 2 + 0.01, base + 0.16, 0, 0.06), box(0.12, 0.2, W + 0.02, -L / 2 - 0.01, base + 0.16, 0, 0.06),
-      box(L - 1.6, 0.08, W + 0.03, 0, base + 0.08, 0),
-      box(0.22, 0.1, 0.06, cabX + cabL / 2 - 0.1, top + 0.08, W / 2 + 0.05), box(0.22, 0.1, 0.06, cabX + cabL / 2 - 0.1, top + 0.08, -W / 2 - 0.05),
+      box(0.12, 0.2, W + 0.02, L / 2 + 0.02, base + 0.14, 0, 0.06), box(0.12, 0.2, W + 0.02, -L / 2 - 0.02, base + 0.14, 0, 0.06),
+      box(0.05, 0.16, 0.9, L / 2 + 0.01, hy - 0.02, 0), // grille
+      box(0.2, 0.1, 0.06, suv ? 1.3 : 1.12, win[0][1] + 0.06, W / 2 + 0.06), box(0.2, 0.1, 0.06, suv ? 1.3 : 1.12, win[0][1] + 0.06, -W / 2 - 0.06),
+      box(0.03, 0.13, 0.52, L / 2 + 0.05, base + 0.3, 0), box(0.03, 0.13, 0.52, -L / 2 - 0.05, base + 0.36, 0),
+      ...(suv ? [box(2.4, 0.05, 0.05, -0.8, 1.86, 0.72), box(2.4, 0.05, 0.05, -0.8, 1.86, -0.72)] : []), // roof rails
     ]),
-    head: merge([box(0.05, 0.11, 0.42, L / 2 + 0.005, top - 0.16, 0.6), box(0.05, 0.11, 0.42, L / 2 + 0.005, top - 0.16, -0.6)]),
-    tail: merge([box(0.05, 0.12, 0.4, -L / 2 - 0.005, top - 0.14, 0.62), box(0.05, 0.12, 0.4, -L / 2 - 0.005, top - 0.14, -0.62)]),
-    wheels: [[L / 2 - 0.95, r, W / 2 - 0.16], [L / 2 - 0.95, r, -W / 2 + 0.16], [-L / 2 + 0.95, r, W / 2 - 0.16], [-L / 2 + 0.95, r, -W / 2 + 0.16]],
+    head: merge([box(0.05, 0.12, 0.4, L / 2 - 0.01, hy, 0.6), box(0.05, 0.12, 0.4, L / 2 - 0.01, hy, -0.6)]),
+    tail: merge([box(0.05, 0.13, 0.38, -L / 2 + 0.01, ty, 0.62), box(0.05, 0.13, 0.38, -L / 2 + 0.01, ty, -0.62)]),
+    wheels: [[fx, r, W / 2 - 0.13], [fx, r, -W / 2 + 0.13], [rx, r, W / 2 - 0.13], [rx, r, -W / 2 + 0.13]],
   };
 }
 
@@ -143,7 +176,7 @@ export function Traffic() {
     return {
       paint,
       accent: new THREE.MeshStandardMaterial({ color: "#0d0d0e", roughness: 0.5 }),
-      glass: new THREE.MeshPhysicalMaterial({ color: "#0b1016", metalness: 0.6, roughness: 0.06, clearcoat: 1, envMapIntensity: 1.6 }),
+      glass: new THREE.MeshPhysicalMaterial({ color: "#1d2a33", metalness: 0.25, roughness: 0.03, clearcoat: 1, clearcoatRoughness: 0.02, envMapIntensity: 2.2, reflectivity: 0.9 }),
       trim: new THREE.MeshStandardMaterial({ color: "#151618", roughness: 0.7, metalness: 0.2 }),
       head: new THREE.MeshStandardMaterial({ color: "#f4f6f8", emissive: "#fff4dc", emissiveIntensity: 0.4 }),
       tail: new THREE.MeshStandardMaterial({ color: "#5a0b0b", emissive: "#ff1a10", emissiveIntensity: 0.3 }),

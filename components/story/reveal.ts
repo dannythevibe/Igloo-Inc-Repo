@@ -42,6 +42,7 @@ export const GLSL_GROUND_DISCARD = /* glsl */ `
 /** Patch a built-in material so it takes part in the intro reveal. */
 export function withReveal<T extends THREE.Material>(mat: T, kind: "building" | "ground"): T {
   const prev = mat.onBeforeCompile;
+  const prevKey = mat.customProgramCacheKey.call(mat);
   mat.onBeforeCompile = (shader, renderer) => {
     prev?.call(mat, shader, renderer);
     shader.uniforms.uRevealY = REVEAL.uRevealY;
@@ -76,7 +77,8 @@ export function withReveal<T extends THREE.Material>(mat: T, kind: "building" | 
     }
     shader.fragmentShader = frag;
   };
-  mat.customProgramCacheKey = () => `reveal-${kind}`;
+  // keep any earlier patch's key, so differently patched materials never share a program
+  mat.customProgramCacheKey = () => `reveal-${kind}|${prevKey}`;
   return mat;
 }
 
