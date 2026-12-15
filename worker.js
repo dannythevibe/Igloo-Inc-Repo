@@ -160,17 +160,51 @@ async function api(request, env, url) {
   return fail(404, "Not found.");
 }
 
+// ── edge rules ───────────────────────────────────────────────────────────────
+/** Sent with every page and file. HSTS makes browsers use HTTPS on their own for two years. */
+const SECURITY_HEADERS = {
+  "strict-transport-security": "max-age=63072000",
+  "x-content-type-options": "nosniff",
+  "referrer-policy": "strict-origin-when-cross-origin",
+  "x-frame-options": "SAMEORIGIN",
+  "permissions-policy": "camera=(), microphone=(), geolocation=(), interest-cohort=()",
+};
+
+function withHeaders(res, extra = {}) {
+  const out = new Response(res.body, res);
+  for (const [k, v] of Object.entries({ ...SECURITY_HEADERS, ...extra })) out.headers.set(k, v);
+  return out;
+}
+
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
+    const local = url.hostname === "localhost" || url.hostname === "127.0.0.1";
+
+    // always HTTPS, on every address the site answers on
+    if (url.protocol === "http:" && !local) {
+      url.protocol = "https:";
+      return Response.redirect(url.toString(), 301);
+    }
+    // one address for search engines: www (and workers.dev) forward to the main domain,
+    // once CANONICAL_HOST is set in wrangler.toml
+    const canonical = env.CANONICAL_HOST;
+    if (canonical && !local && url.hostname !== canonical && !url.pathname.startsWith("/api")) {
+      url.hostname = canonical;
+      return Response.redirect(url.toString(), 301);
+    }
+
     if (url.pathname === "/api" || url.pathname.startsWith("/api/")) {
       try {
-        return await api(request, env, url);
+        return withHeaders(await api(request, env, url));
       } catch (e) {
         console.error("api error", e);
-        return fail(500, "Something went wrong on our side. Please try again.");
+        return withHeaders(fail(500, "Something went wrong on our side. Please try again."));
       }
     }
+
+    // private pages stay out of search results
+    const extra = url.pathname.startsWith("/account") ? { "x-robots-tag": "noindex, nofollow" } : {};
 
     const res = await env.ASSETS.fetch(request);
     // Single-page routes (e.g. /id, /account) have no file of their own:
@@ -179,9 +213,9 @@ export default {
       const isPage = !url.pathname.includes(".") && (request.headers.get("accept") || "").includes("text/html");
       if (isPage) {
         const shell = await env.ASSETS.fetch(new Request(new URL("/index.html", url), request));
-        return new Response(shell.body, { status: 200, headers: shell.headers });
+        return withHeaders(new Response(shell.body, { status: 200, headers: shell.headers }), extra);
       }
     }
-    return res;
+    return withHeaders(res, extra);
   },
 };

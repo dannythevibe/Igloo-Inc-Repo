@@ -3,11 +3,85 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>TOS Labs</title>
-    <meta name="description" content="TOS Labs is the research and release arm of The Obsidian Studios, a software studio in Nigeria. This is where we ship what we make." />
+    <title>TOS Labs | The research and release lab of The Obsidian Studios</title>
+    <meta name="description" content="TOS Labs is the research and release arm of The Obsidian Studios, a software studio in Lagos, Nigeria. Walk through the lab in 3D and see the tools, apps and experiments we ship to the public." />
+    <meta name="keywords" content="TOS Labs, The Obsidian Studios, software studio Nigeria, Lagos tech, product lab, Daniel Iwayemi, Thaddeus AI, web apps, mobile apps" />
+    <meta name="author" content="The Obsidian Studios" />
+    <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1" />
+    <meta name="theme-color" content="#0b0b0c" />
+    <meta name="color-scheme" content="light dark" />
+    <link rel="canonical" href="https://toslabs.space/" />
+
+    <!-- link previews (WhatsApp, X, LinkedIn, Slack, iMessage…) -->
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="TOS Labs" />
+    <meta property="og:locale" content="en_NG" />
+    <meta property="og:url" content="https://toslabs.space/" />
+    <meta property="og:title" content="TOS Labs, by The Obsidian Studios" />
+    <meta property="og:description" content="Walk through the lab where The Obsidian Studios builds in the open, for the public. Tools, apps and experiments, made in Lagos." />
+    <meta property="og:image" content="https://toslabs.space/og.jpg" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content="The TOS Labs building at night under a full moon" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="TOS Labs, by The Obsidian Studios" />
+    <meta name="twitter:description" content="Walk through the lab where The Obsidian Studios builds in the open, for the public." />
+    <meta name="twitter:image" content="https://toslabs.space/og.jpg" />
+    <meta name="twitter:image:alt" content="The TOS Labs building at night under a full moon" />
+
     <link rel="icon" type="image/png" sizes="32x32" href="/assets/brand/favicon-32.png" />
     <link rel="icon" type="image/png" sizes="64x64" href="/assets/brand/favicon-64.png" />
+    <link rel="icon" type="image/svg+xml" href="/assets/brand/tos-mark.svg" />
     <link rel="apple-touch-icon" href="/assets/brand/apple-touch-icon.png" />
+    <link rel="manifest" href="/site.webmanifest" />
+
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@graph": [
+          {
+            "@type": "Organization",
+            "@id": "https://toslabs.space/#org",
+            "name": "TOS Labs",
+            "alternateName": "TOS Labs by The Obsidian Studios",
+            "url": "https://toslabs.space/",
+            "logo": "https://toslabs.space/assets/brand/icon-512.png",
+            "description": "The research and release arm of The Obsidian Studios, a software studio in Lagos, Nigeria.",
+            "parentOrganization": { "@type": "Organization", "name": "The Obsidian Studios", "url": "https://theobsidianstudios.space" },
+            "founder": { "@type": "Person", "name": "Daniel Iwayemi", "jobTitle": "Founder & Lead Developer" },
+            "address": { "@type": "PostalAddress", "addressLocality": "Lagos", "addressCountry": "NG" }
+          },
+          {
+            "@type": "WebSite",
+            "@id": "https://toslabs.space/#site",
+            "name": "TOS Labs",
+            "url": "https://toslabs.space/",
+            "inLanguage": "en",
+            "publisher": { "@id": "https://toslabs.space/#org" }
+          }
+        ]
+      }
+    </script>
+
+    <!-- keep casual inspection out: right-click and the devtools / view-source shortcuts -->
+    <script>
+      (function () {
+        var editable = function (el) { return el && el.closest && el.closest("input, textarea, [contenteditable='true']"); };
+        document.addEventListener("contextmenu", function (e) { if (!editable(e.target)) e.preventDefault(); });
+        document.addEventListener("dragstart", function (e) { if (e.target && e.target.tagName === "IMG") e.preventDefault(); });
+        document.addEventListener("keydown", function (e) {
+          var k = (e.key || "").toLowerCase();
+          var mod = e.ctrlKey || e.metaKey;
+          var block =
+            k === "f12" ||
+            (mod && e.shiftKey && (k === "i" || k === "j" || k === "c" || k === "k")) || // devtools, console, inspect element
+            (e.metaKey && e.altKey && (k === "i" || k === "j" || k === "c" || k === "u")) || // the same on a Mac (⌘⌥)
+            (mod && (k === "u" || k === "s")); // view source, save page
+          if (block) { e.preventDefault(); e.stopPropagation(); }
+        }, true);
+      })();
+    </script>
+
     <link rel="preload" href="/fonts/inter/inter-latin.woff2" as="font" type="font/woff2" crossorigin />
     <!-- the opening shot's sky and ground start downloading right away, alongside the script -->
     <script>
@@ -42,6 +116,21 @@
     </script>
   </head>
   <body class="bg-[#f5f5f2] text-black">
+    <main id="about-tos-labs" style="position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0">
+      <h1>TOS Labs, the research and release lab of The Obsidian Studios</h1>
+      <p>TOS Labs is the research and release arm of The Obsidian Studios, a software studio in Lagos, Nigeria. This is where we ship what we make: tools, experiments and full products, each with its own home.</p>
+      <h2>Born out of real client work</h2>
+      <p>The Obsidian Studios builds custom web apps, mobile apps and websites for clients. Along the way we kept building tools that make the work easier, so we gave them a home.</p>
+      <h2>Every product gets a home</h2>
+      <p>A standalone site for every product, a public status for every release, and a direct feedback line on each one.</p>
+      <h2>How we work</h2>
+      <p>Fast iterations. Adversarial testing. Delivery to real production URLs, not proofs of concept left in notebooks.</p>
+      <h2>The founder</h2>
+      <p>Daniel Iwayemi, Founder and Lead Developer of The Obsidian Studios and TOS Labs: a software engineer and product architect who cares about clean craft, execution speed and real-world utility.</p>
+      <h2>Projects</h2>
+      <p>Tools, apps, websites, experiments and AI, including Thaddeus. Made in the lab, built for everyone. Crafted in West Africa, shipped to the world.</p>
+      <p><a href="/id">Sign in with TOSL ID</a> · <a href="https://theobsidianstudios.space">The Obsidian Studios</a></p>
+    </main>
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
