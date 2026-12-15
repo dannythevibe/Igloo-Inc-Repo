@@ -3,3 +3,6 @@ node_modules/
 dist/
 .cache/
 .originkit/
+.env
+.env.local
+.dev.vars

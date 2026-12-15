@@ -24,6 +24,7 @@ import { syncGate } from "./Reception";
 export function Experience() {
   // resolution adapts to the device: it steps down when frames drop and back up when there is headroom
   const [dpr, setDpr] = useState<number>(budgetDpr);
+  const [canvasKey, setCanvasKey] = useState(0);
   useEffect(() => {
     const onResize = () => setDpr((d) => Math.min(d, budgetDpr()));
     window.addEventListener("resize", onResize);
@@ -66,12 +67,19 @@ export function Experience() {
   return (
     <>
       <div className="fixed inset-0 z-0 bg-[#c4c3bf] transition-colors duration-1000 in-data-[theme=night]:bg-[#0c0d11]">
-        <Canvas flat shadows={OFF.has("shadows") ? false : { type: OFF.has("pcf") ? THREE.BasicShadowMap : THREE.PCFShadowMap }} dpr={dpr} camera={{ fov: 52, near: 0.05, far: 2000, position: [26, 1.7, 56] }} gl={{ antialias: false, powerPreference: "high-performance" }} onCreated={({ gl, scene }) => {
+        <Canvas key={canvasKey} flat shadows={OFF.has("shadows") ? false : { type: OFF.has("pcf") ? THREE.BasicShadowMap : THREE.PCFShadowMap }} dpr={dpr} camera={{ fov: 52, near: 0.05, far: 2000, position: [26, 1.7, 56] }} gl={{ antialias: false, powerPreference: "high-performance" }} onCreated={({ gl, scene }) => {
             (window as unknown as { __tosScene: unknown }).__tosScene = scene;
             // three checks every shader for errors by reading its log, which forces the
             // browser to finish compiling right then and freezes the page for seconds.
             // Skipping it lets shaders compile in the background.
             gl.debug.checkShaderErrors = import.meta.env.DEV;
+            // if the GPU resets (an overloaded laptop, a driver hiccup), the browser drops
+            // every texture and shader: rebuild the whole scene rather than limp on half-drawn
+            gl.domElement.addEventListener("webglcontextlost", (e) => e.preventDefault(), false);
+            gl.domElement.addEventListener("webglcontextrestored", () => {
+              intro.skipped = true; // don't replay the intro
+              setCanvasKey((k) => k + 1);
+            });
             (window as unknown as { __tosGL: unknown }).__tosGL = gl;
           }}>
           {/* resolution only ever steps down (twice at most): stepping back up and down

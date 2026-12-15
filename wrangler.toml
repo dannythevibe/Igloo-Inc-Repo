@@ -6,3 +6,8 @@ account_id = "730f4300ada352c5cc0d09bae58f6729"
 [assets]
 directory = "./dist"
 binding = "ASSETS"
+
+# TOSL ID API (worker.js). The Auth URL is public; the database URL is a secret:
+#   npx wrangler secret put DATABASE_URL
+[vars]
+NEON_AUTH_BASE_URL = ""

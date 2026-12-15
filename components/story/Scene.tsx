@@ -116,6 +116,15 @@ function SceneEnvironment({ scene }: { scene: SceneId }) {
         <Lightformer form="rect" intensity={1.4} color="#9cbcff" position={[0, 5, -5]} scale={[10, 2, 1]} />
       </Environment>
     );
+  // the green room reflects only its own green glow (the studio's white softboxes
+  // showed in its glossy floor as big grey rectangles on the way down)
+  if (scene === "green")
+    return (
+      <Environment resolution={64} key="green">
+        <Lightformer form="rect" intensity={0.5} color="#3dff8a" position={[0, 6, -6]} scale={[10, 2, 1]} />
+        <Lightformer form="rect" intensity={0.3} color="#1f9a55" position={[6, 2, 0]} rotation-y={-Math.PI / 2} scale={[2, 6, 1]} />
+      </Environment>
+    );
   return (
     <Environment resolution={128} key="vault">
       {/* a plain studio: one big softbox overhead, two tall strips at the sides */}

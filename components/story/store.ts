@@ -17,6 +17,12 @@ export const story = {
   pointer: { x: 0, y: 0, active: false },
   /** Scroll can't pass this unit while set. */
   gate: Infinity,
+  /** …nor go back above this one (the lift holds you while it takes you down). */
+  floor: -Infinity,
+  /** The lift is riding on its own: the visitor's scrolling is ignored until it arrives. */
+  auto: false,
+  /** Programmatic jumps through the lift (header links, the board) don't call it: until this time (ms). */
+  noLiftUntil: 0,
   /** Painting currently opened in the hallway (index), or -1. */
   painting: -1,
   /** Product category filter in the projects section. */
@@ -59,6 +65,10 @@ export function startStoryLoop() {
     if (u > story.gate) {
       u = story.gate;
       window.scrollTo(0, story.gate * vh);
+    }
+    if (u < story.floor) {
+      u = story.floor;
+      window.scrollTo(0, story.floor * vh);
     }
     story.raw = u;
   };

@@ -267,7 +267,7 @@ export function ReceptionUI() {
             key={label}
             onClick={() => turn(d)}
             aria-label={label}
-            className="pointer-events-auto grid size-11 cursor-pointer place-items-center rounded-full border border-white/25 bg-black/35 text-white backdrop-blur-md transition-colors hover:bg-black/55"
+            className="pointer-events-auto grid size-11 cursor-pointer place-items-center rounded-xl border border-white/25 bg-black/35 text-white backdrop-blur-md transition-colors hover:bg-black/55"
           >
             <Icon className="size-5" strokeWidth={1.6} />
           </button>
@@ -281,7 +281,7 @@ export function ReceptionUI() {
             <p className="font-mono text-[10px] uppercase tracking-[0.25em] opacity-60">{talking ? "Amara · Reception" : "Directory"}</p>
             <div className="flex items-center gap-1">
               {talking && (
-                <button onClick={toBoard} className="cursor-pointer rounded-full border border-white/20 px-3 py-1 font-mono text-[10px] uppercase tracking-[0.2em] transition-colors hover:bg-white/10">
+                <button onClick={toBoard} className="cursor-pointer rounded-lg border border-white/20 px-3 py-1 font-mono text-[10px] uppercase tracking-[0.2em] transition-colors hover:bg-white/10">
                   Skip
                 </button>
               )}
@@ -309,7 +309,7 @@ export function ReceptionUI() {
             <p className="font-mono text-[10px] uppercase tracking-[0.2em] opacity-45">Drag, or use ← →, to look around</p>
             <button
               onClick={() => (talking ? toBoard() : (story.look.target = Math.abs(story.look.target - BOARD_YAW) < 0.2 ? 0 : BOARD_YAW))}
-              className="shrink-0 cursor-pointer rounded-full border border-white/20 px-3 py-1.5 font-mono text-[10px] uppercase tracking-[0.18em] transition-colors hover:bg-white/10"
+              className="shrink-0 cursor-pointer rounded-lg border border-white/20 px-3 py-1.5 font-mono text-[10px] uppercase tracking-[0.18em] transition-colors hover:bg-white/10"
             >
               {talking ? "View the board" : "Face the board"}
             </button>
@@ -345,6 +345,7 @@ export function goTo(id: string) {
     const from = B.liftOpen - 0.4;
     story.raw = story.t = from;
     window.scrollTo({ top: from * window.innerHeight, behavior: "auto" });
+    story.noLiftUntil = performance.now() + 4700;
     glide(from, B.corridor + 0.3, 4200);
     return;
   }

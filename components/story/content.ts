@@ -80,7 +80,9 @@ export const readyLabel = "I'm ready";
  * half is the alpha matte (white = keep), so transparency works in every browser.
  */
 export const presenter = {
-  src: "",
+  src: "/assets/presenter/founder.mp4",
+  /** Per-frame position of the left palm (metres), plus the video plane's size: made with the video. */
+  track: "/assets/presenter/founder-hand.json",
   /** Height of the person in metres inside the scene. */
   height: 1.85,
 };

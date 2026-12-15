@@ -28,6 +28,9 @@ export const PAINT = { w: 2.6, h: 3.3, y: 3.1 };
  * sits just behind the wall (x > wallX); upstairs, the corridor runs back along -x
  * to the server-room door at its far end (the same passage the server room starts in).
  */
+/** Eye height of the visitor: a tall adult, so rooms read at a natural, slightly commanding height. */
+export const EYE = 1.85;
+
 export const LIFT = { wallX: 17.5, z: -7.5, doorW: 1.7, doorH: 2.75, carX0: 18.05, carD: 2.4, carW: 2.3, carH: 2.8, upY: 14 };
 export const CORRIDOR = { x0: -22, x1: 17.5, z: -7.5, w: 3.4, h: 3.2, y: LIFT.upY };
 /** side 1 = the left (+z) wall as you walk in, -1 = the right wall. */
@@ -223,10 +226,10 @@ function serverCam(t: number, _aspect: number, out: Pose) {
   if (t <= GATE) {
     return path(
       [
-        { t: SERVER_START, pos: P(0, 1.7, PASSAGE.camZ), look: P(0, 1.65, PASSAGE.camZ - 15), fov: passFov },
-        { t: SERVER_START + 0.5, pos: P(0, 1.7, 2), look: P(0, 1.6, -10), fov: 56 },
-        { t: GATE - 0.5, pos: P(0, 1.68, SERVER.presenterZ + 4.2), look: face },
-        { t: GATE, pos: P(0, 1.66, SERVER.presenterZ + 3.4), look: face },
+        { t: SERVER_START, pos: P(0, EYE, PASSAGE.camZ), look: P(0, EYE - 0.05, PASSAGE.camZ - 15), fov: passFov },
+        { t: SERVER_START + 0.5, pos: P(0, EYE, 2), look: P(0, 1.6, -10), fov: 56 },
+        { t: GATE - 0.5, pos: P(0, EYE - 0.02, SERVER.presenterZ + 4.2), look: face },
+        { t: GATE, pos: P(0, EYE - 0.04, SERVER.presenterZ + 3.4), look: face },
       ],
       t,
       out,
@@ -238,7 +241,7 @@ function serverCam(t: number, _aspect: number, out: Pose) {
   const cam = flipCamera(_aspect, f, tmpCam);
   const follow = smoothstep(GATE, GATE + 0.45, t);
   const settle = smoothstep(GATE + 0.75, VAULT_START, t);
-  out.pos.set(0, 1.66, SERVER.presenterZ + 3.4).lerp(cam.pos, easeInOut(settle));
+  out.pos.set(0, EYE - 0.04, SERVER.presenterZ + 3.4).lerp(cam.pos, easeInOut(settle));
   out.look.lerpVectors(face, f.pos, follow).lerp(cam.look, settle);
   out.fov = lerp(52, 42, settle);
   out.shift = 0;
@@ -249,7 +252,15 @@ const tmpV = new THREE.Vector3();
 export type FlipState = { pos: THREE.Vector3; rotX: number; rotY: number; scale: number; dark: number };
 const tmpFlip: FlipState = { pos: new THREE.Vector3(), rotX: 0, rotY: 0, scale: 0.09, dark: 0 };
 const tmpCam: Pose = { pos: new THREE.Vector3(), look: new THREE.Vector3(), fov: 42, shift: 0 };
-const HAND = new THREE.Vector3(0.32, 1.15, SERVER.presenterZ + 0.3);
+/**
+ * Where the coin rests: the presenter's left palm. The presenter video moves this
+ * every frame from its tracked hand positions (see ServerRoom.tsx), so the coin
+ * stays in his hand until the toss carries it away.
+ */
+export const presenterHand = new THREE.Vector3(0.3, 1.05, SERVER.presenterZ + 0.1);
+/** The coin's size while it sits in the hand (it grows to full size as it flies). */
+const IN_HAND_SCALE = 0.042;
+const HAND = presenterHand;
 const APEX = new THREE.Vector3(0.12, 2.65, SERVER.presenterZ + 0.9);
 const REST = new THREE.Vector3(0, 2.05, SERVER.presenterZ + 1.4);
 /** The hero coin is radius 1 seen from 4.2 away; at the hand-off the small coin matches that framing. */
@@ -269,7 +280,9 @@ export function coinFlip(t: number, out: FlipState) {
   // six full turns that ease out exactly on a whole turn, so it lands square
   out.rotX = Math.PI * 2 * 6 * (1 - Math.pow(1 - prog(t, GATE + 0.12, VAULT_START), 2.4));
   out.rotY = lerp(0.3, Math.PI / 2, smoothstep(GATE + 0.9, VAULT_START, t));
-  out.scale = lerp(0.09, HANDOFF_SCALE, drift);
+  // resting in the palm it leans back a little, face up toward the viewer
+  out.rotX -= 0.45 * (1 - smoothstep(0, 0.25, toss));
+  out.scale = lerp(lerp(IN_HAND_SCALE, 0.09, smoothstep(0, 0.5, toss)), HANDOFF_SCALE, drift);
   out.dark = smoothstep(GATE + 0.55, VAULT_START - 0.05, t);
   return out;
 }
@@ -318,7 +331,7 @@ function greenCam(t: number, aspect: number, out: Pose) {
       { t: GREEN_START, pos: P(0.4, yLast + 0.35, -10 + CARD.radius + 4.6 * narrow), look: P(0, yLast - 0.1, -10), fov: 42 },
       { t: GREEN_START + 0.7, pos: P(0, yLast - 7, -3), look: P(0, yLast - 16, -9), fov: 46 },
       { t: GREEN_START + 1.5, pos: P(0, gy + 9.5, 7.5), look: P(0, gy + 4, 0), fov: 50 },
-      { t: GREEN_START + 2.4, pos: P(0, gy + 1.7, 6.4), look: P(0, gy + 3, 0), fov: 50 },
+      { t: GREEN_START + 2.4, pos: P(0, gy + EYE, 6.4), look: P(0, gy + 3, 0), fov: 50 },
       { t: STORY_END, pos: P(0, gy + 1.5, 5.2), look: P(0, gy + 1.4, 0), fov: 50 },
     ],
     t,
@@ -344,7 +357,7 @@ export function cameraFor(scene: SceneId, t: number, aspect: number, out: Pose) 
 let siteCache: { key: string; keys: Key[] } | null = null;
 /** The stop at reception: where the visitor stands, what they face, and the directory board beside the desk. */
 export const RECEPTION = {
-  cam: new THREE.Vector3(0.2, 1.7, -5.4),
+  cam: new THREE.Vector3(0.2, EYE, -5.4),
   look: new THREE.Vector3(0.4, 1.45, -10.5),
   board: { x: 3.5, z: -7.7 },
 };
@@ -367,47 +380,47 @@ function siteKeys(portrait: boolean, heroPos: THREE.Vector3, heroFov: number, he
   const keys: Key[] = [
     { t: 0, pos: heroPos, look: P(heroPos.x, 6, 0), fov: heroFov, shift: heroShift },
     { t: B.heroHold, pos: heroPos, look: P(heroPos.x, 6, 0), fov: heroFov, shift: heroShift },
-    { t: 1.2, pos: P(0, 1.8, 40), look: P(0, 2.6, 0), fov: portrait ? 68 : 55, shift: 0.05 },
-    { t: B.doors, pos: P(0, 1.75, 9), look: P(0, 2.0, -6), fov },
+    { t: 1.2, pos: P(0, EYE + 0.05, 40), look: P(0, 2.6, 0), fov: portrait ? 68 : 55, shift: 0.05 },
+    { t: B.doors, pos: P(0, EYE, 9), look: P(0, 2.0, -6), fov },
     // through the sliding doors, straight up to reception, where the walk stops
-    { t: B.lobby - 0.2, pos: P(0.1, 1.7, -2.6), look: P(0, 1.5, PLAN.desk.z), fov },
+    { t: B.lobby - 0.2, pos: P(0.1, EYE, -2.6), look: P(0, 1.5, PLAN.desk.z), fov },
     { t: B.lobby, pos: RECEPTION.cam, look: RECEPTION.look, fov },
-    { t: 2.6, pos: P(-0.9, 1.7, -5.3), look: P(-5, 1.6, -8.5), fov },
+    { t: 2.6, pos: P(-0.9, EYE, -5.3), look: P(-5, 1.6, -8.5), fov },
     // turn left, past the lounge, into the gallery wing
-    { t: 3.1, pos: P(-9, 1.7, -5), look: P(-30, 1.8, g.axisZ), fov },
-    { t: 3.5, pos: P(-28, 1.7, g.axisZ), look: P(-60, 2.6, g.axisZ), fov },
-    { t: PSTART, pos: P(-38, 1.7, g.axisZ), look: P(-70, 2.8, g.axisZ), fov },
+    { t: 3.1, pos: P(-9, EYE, -5), look: P(-30, 1.8, g.axisZ), fov },
+    { t: 3.5, pos: P(-28, EYE, g.axisZ), look: P(-60, 2.6, g.axisZ), fov },
+    { t: PSTART, pos: P(-38, EYE, g.axisZ), look: P(-70, 2.8, g.axisZ), fov },
   ];
   paintings.forEach((_, i) => {
     const { x, side } = paintingSpot(i);
     const wz = paintingWallZ(side);
     const a = PSTART + i * PSTEP;
-    const read = { pos: P(x - 0.9, 1.72, wz - side * 4.8), look: P(x - 1.7, PAINT.y - 0.1, wz), fov };
-    keys.push({ t: a + 0.35, pos: P(x + 4, 1.7, g.axisZ), look: P(x - 10, 2.6, g.axisZ), fov });
+    const read = { pos: P(x - 0.9, EYE, wz - side * 4.8), look: P(x - 1.7, PAINT.y - 0.1, wz), fov };
+    keys.push({ t: a + 0.35, pos: P(x + 4, EYE, g.axisZ), look: P(x - 10, 2.6, g.axisZ), fov });
     keys.push({ t: a + 0.65, ...read });
     keys.push({ t: a + 1.1, ...read });
-    keys.push({ t: a + 1.4, pos: P(x - 3, 1.7, g.axisZ), look: P(x - 16, 2.6, g.axisZ), fov });
+    keys.push({ t: a + 1.4, pos: P(x - 3, EYE, g.axisZ), look: P(x - 16, 2.6, g.axisZ), fov });
   });
   // the last painting read: turn round and walk back the length of the gallery
   const last = paintingSpot(paintings.length - 1).x;
   const lz = LIFT.z;
   const carX = LIFT.carX0 + 0.08 + LIFT.carD / 2;
-  const upEye = LIFT.upY + 1.7;
+  const upEye = LIFT.upY + EYE;
   const hand = PASSAGE.len - (PASSAGE.camZ - PASSAGE.doorZ); // how far into the passage the hand-off is
   keys.push(
-    { t: PAINTINGS_DONE + 0.25, pos: P(last - 2.5, 1.7, g.axisZ + 0.4), look: P(last - 3, 2.2, g.axisZ + 10), fov },
-    { t: GALLERY_END, pos: P(last - 2, 1.7, g.axisZ + 1.2), look: P(last + 8, 1.9, g.axisZ + 4), fov },
-    { t: GALLERY_END + 0.35, pos: P(last + 2, 1.7, g.axisZ), look: P(last + 20, 2.2, g.axisZ), fov },
-    { t: GALLERY_END + 1.2, pos: P(-30, 1.7, g.axisZ + 0.6), look: P(-8, 1.8, -5), fov },
+    { t: PAINTINGS_DONE + 0.25, pos: P(last - 2.5, EYE, g.axisZ + 0.4), look: P(last - 3, 2.2, g.axisZ + 10), fov },
+    { t: GALLERY_END, pos: P(last - 2, EYE, g.axisZ + 1.2), look: P(last + 8, 1.9, g.axisZ + 4), fov },
+    { t: GALLERY_END + 0.35, pos: P(last + 2, EYE, g.axisZ), look: P(last + 20, 2.2, g.axisZ), fov },
+    { t: GALLERY_END + 1.2, pos: P(-30, EYE, g.axisZ + 0.6), look: P(-8, 1.8, -5), fov },
     // across the lobby, past the lounge and reception, to the lift on the right
-    { t: B.liftOpen - 0.4, pos: P(2, 1.7, -4.4), look: P(LIFT.wallX, 1.65, lz), fov },
-    { t: B.liftOpen, pos: P(11, 1.7, lz + 0.3), look: P(LIFT.wallX + 4, 1.6, lz), fov },
+    { t: B.liftOpen - 0.4, pos: P(2, EYE, -4.4), look: P(LIFT.wallX, 1.65, lz), fov },
+    { t: B.liftOpen, pos: P(11, EYE, lz + 0.3), look: P(LIFT.wallX + 4, 1.6, lz), fov },
     // in, and turn round to face the doors
-    { t: B.liftIn, pos: P(carX, 1.7, lz), look: P(carX + 5, 1.6, lz), fov },
-    { t: B.liftIn + 0.2, pos: P(carX, 1.7, lz), look: P(carX + 0.2, 1.6, lz + 5), fov },
-    { t: B.liftClose, pos: P(carX, 1.7, lz), look: P(carX - 5, 1.6, lz), fov },
+    { t: B.liftIn, pos: P(carX, EYE, lz), look: P(carX + 5, 1.6, lz), fov },
+    { t: B.liftIn + 0.2, pos: P(carX, EYE, lz), look: P(carX + 0.2, 1.6, lz + 5), fov },
+    { t: B.liftClose, pos: P(carX, EYE, lz), look: P(carX - 5, 1.6, lz), fov },
     // the ride (the car follows the camera)
-    { t: B.rideStart, pos: P(carX, 1.7, lz), look: P(carX - 5, 1.6, lz), fov },
+    { t: B.rideStart, pos: P(carX, EYE, lz), look: P(carX - 5, 1.6, lz), fov },
     { t: B.rideEnd, pos: P(carX, upEye, lz), look: P(carX - 5, upEye - 0.1, lz), fov },
     { t: B.liftArrive, pos: P(carX, upEye, lz), look: P(carX - 5, upEye - 0.1, lz), fov },
     // out into the corridor of rooms, down to the server room door at the end

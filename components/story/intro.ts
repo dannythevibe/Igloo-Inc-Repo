@@ -29,6 +29,8 @@ export const intro = {
   loaded: 0,
 };
 
+if (typeof window !== "undefined") (window as unknown as { __tosIntro: typeof intro }).__tosIntro = intro; // for the test scripts
+
 /** Seconds into the intro (Infinity once finished or skipped). */
 export function introTime() {
   // automated screenshot runs can pin the intro to a moment

@@ -8,6 +8,7 @@ import { radialTexture, shaftTexture } from "./textures";
 import { qCount } from "./quality";
 import { useFrame } from "@react-three/fiber";
 import { useTexture } from "@react-three/drei";
+import { Warm } from "./WarmGroup";
 import * as THREE from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { paintings } from "./content";
@@ -239,7 +240,9 @@ function PaintingFrame({ index }: { index: number }) {
           <meshStandardMaterial color="#3b2c16" metalness={0.6} roughness={0.5} />
         </mesh>
         <Suspense fallback={null}>
-          <Canvas slug={work.slug} w={w} h={h} z={0.035} glow={hover ? 0.32 : 0.16} />
+          <Warm light>
+            <Canvas slug={work.slug} w={w} h={h} z={0.035} glow={hover ? 0.32 : 0.16} />
+          </Warm>
         </Suspense>
       </group>
       {/* wall label */}
@@ -329,7 +332,9 @@ function Collection() {
       {placed.map((p) => (
         <group key={p.work.slug} position={p.pos} rotation={[0, p.rotY, 0]}>
           <Suspense fallback={null}>
-            <Canvas slug={p.work.slug} w={p.w} h={p.h} z={0.03} glow={0.14} />
+            <Warm light>
+              <Canvas slug={p.work.slug} w={p.w} h={p.h} z={0.03} glow={0.14} />
+            </Warm>
           </Suspense>
         </group>
       ))}
@@ -639,12 +644,14 @@ export function Gallery() {
       <GalleryDetails />
       {/* visitors looking at the work, standing clear of the reading view */}
       <Suspense fallback={null}>
+        <Warm>
         <group position={[-64.2, 0, -13.2]} rotation={[0, -2.36, 0]}>
           <Person avatar="male_adult_03" motion="m_idle_neutral_01" phase={0.3} />
         </group>
         <group position={[-83.3, 0, 1.0]} rotation={[0, -0.71, 0]}>
           <Person avatar="male_adult_14" motion="m_gestic_talk_neutral_01" phase={0.6} />
         </group>
+        </Warm>
       </Suspense>
       <GalleryLight />
 

@@ -4,6 +4,7 @@ import * as THREE from "three";
 import { activeScene, B, CARD, cardProgress, coinFlip, CORRIDOR, LIFT, PLAN, SERVER, type FlipState } from "./timeline";
 import { smoothstep, story, viewer } from "./store";
 import { OFF, Q } from "./quality";
+import { UPLIGHTS } from "./Cave";
 import { theme } from "./theme";
 
 /**
@@ -71,6 +72,9 @@ export function LightRig() {
       const lw = Math.max(0, inside * (1 - gw) - uw);
       hem = n < 0.5 ? { i: 0.35 - 0.46 * n, sky: "#dfe6ee", ground: "#b49a74" } : { i: 0.12 + 0.02 * (1 - n), sky: "#3a4c74", ground: "#1c1915" };
       amb = { i: 0.15 * lw + 0.42 * gw + 0.3 * uw + 0.05 * n * (1 - inside), c: n > 0.5 && !inside ? "#8a9ccc" : "#fff1df" };
+      // up in the corridor the sun and sky don't belong: let its own warm light lead
+      sunI *= 1 - 0.85 * uw;
+      hem.i *= 1 - 0.6 * uw;
       if (inside) {
         // lobby: reception, lounge, the bright side, and the mouth of the gallery
         set.push({ pos: [0, 3.9, -8.5], color: "#ffd8a8", intensity: 16 * lw, distance: 14, decay: 1.7 });
@@ -92,7 +96,7 @@ export function LightRig() {
         // the corridor: three ceiling lights travel ahead of the visitor
         for (let i = 0; i < 3; i++) {
           const x = THREE.MathUtils.clamp(cam.x - 1.5 - i * 5, CORRIDOR.x0 + 1, CORRIDOR.x1 - 1);
-          set.push({ pos: [x, CORRIDOR.y + CORRIDOR.h - 0.3, CORRIDOR.z], color: "#ffe9d2", intensity: 12 * uw, distance: 9, decay: 1.6 });
+          set.push({ pos: [x, CORRIDOR.y + CORRIDOR.h - 0.3, CORRIDOR.z], color: "#ffd9b0", intensity: 14 * uw, distance: 9, decay: 1.6 });
         }
       } else {
         // gallery: three soft lights travel with the visitor
@@ -104,19 +108,33 @@ export function LightRig() {
     } else if (sc === "server") {
       coinFlip(t, flip);
       const room = 1 - flip.dark;
-      amb = { i: 0.38 * room, c: "#c9d6ee" };
-      hem = { i: 0.45 * room, sky: "#dfe8ff", ground: "#20262f" };
-      spotOn = { i: 70 * room, pos: [1.4, 3.4, PZ + 4], target: [0, 1.3, PZ], color: "#f1f4ff", distance: 16, angle: 0.5 };
-      set.push({ pos: [0, 2.4, PZ - 2], color: "#4d86ff", intensity: 16 * room, distance: 9 });
+      // cool, low fill so the racks' own lights and the screen carry the room
+      amb = { i: 0.26 * room, c: "#c4d2ec" };
+      hem = { i: 0.36 * room, sky: "#d6e2ff", ground: "#1a1f27" };
+      // a warm key on the presenter from the front right
+      spotOn = { i: 80 * room, pos: [1.5, 3.3, PZ + 4], target: [0, 1.3, PZ], color: "#ffeedd", distance: 16, angle: 0.5 };
+      // the curved screen's glow: from just in front of it, rimming him from behind and washing the desk and floor
+      set.push({ pos: [0, 1.6, PZ - 1.15], color: "#8cbcff", intensity: 15 * room, distance: 7, decay: 1.4 });
+      // walking the aisle, three ceiling lights travel ahead; nearing the cavern, two of them
+      // hand over (fade out, then in) to the warm uplights grazing the rock
+      const near = smoothstep(PZ + 13, PZ + 7, cam.z);
       for (let i = 0; i < 3; i++) {
         const z = Math.max(PZ + 2, Math.min(-2, cam.z - 2 - i * 7));
-        set.push({ pos: [0, 2.9, z], color: "#e4ecff", intensity: 10 * room, distance: 10, decay: 1.5 });
+        const up = i > 0 ? UPLIGHTS[i - 1] : null;
+        if (up && near > 0.5) set.push({ pos: [up[0], up[1] + 0.25, PZ + up[2]], color: "#ffa95e", intensity: 22 * (near * 2 - 1) * room, distance: 9, decay: 1.4 });
+        else set.push({ pos: [0, 2.9, z], color: "#e4ecff", intensity: 10 * room * (up ? 1 - near * 2 : 1), distance: 10, decay: 1.5 });
       }
-      // the coin scene's light arrives with the coin, so the hand-off has no jump
+      // the last two slots: accents in the room, then (as the room falls dark) the coin's own lights
       const k = flip.scale;
       const s = k * k * 4 * flip.dark;
-      set.push({ pos: [flip.pos.x + 3 * k, flip.pos.y + 2 * k, flip.pos.z + 4 * k], color: "#9fd8ff", intensity: 18 * s, distance: 20 });
-      set.push({ pos: [flip.pos.x - 3 * k, flip.pos.y - k, flip.pos.z + 3 * k], color: "#ff9a5a", intensity: 10 * s, distance: 16 });
+      if (flip.dark < 0.05) {
+        const a = 1 - flip.dark / 0.05;
+        set.push({ pos: [-1.7, 2.1, PZ + 2.3], color: "#ffbf85", intensity: 7 * a, distance: 7, decay: 1.6 });
+        set.push({ pos: [0, 0.35, PZ + 4.5], color: "#4fcfff", intensity: 5 * a, distance: 6, decay: 1.6 });
+      } else {
+        set.push({ pos: [flip.pos.x + 3 * k, flip.pos.y + 2 * k, flip.pos.z + 4 * k], color: "#9fd8ff", intensity: 18 * s, distance: 20 });
+        set.push({ pos: [flip.pos.x - 3 * k, flip.pos.y - k, flip.pos.z + 3 * k], color: "#ff9a5a", intensity: 10 * s, distance: 16 });
+      }
     } else {
       // the coin, the products, then down into the green room
       const green = smoothstep(B.greenStart - 0.4, B.greenStart + 0.6, t);

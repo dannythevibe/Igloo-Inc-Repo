@@ -5,11 +5,14 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>TOS Labs</title>
     <meta name="description" content="TOS Labs is the research and release arm of The Obsidian Studios, a software studio in Nigeria. This is where we ship what we make." />
-    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%231b1a18'/%3E%3Cpath d='M16 6l7 10-7 10-7-10z' fill='%23c4c3bf'/%3E%3C/svg%3E" />
+    <link rel="icon" type="image/png" sizes="32x32" href="/assets/brand/favicon-32.png" />
+    <link rel="icon" type="image/png" sizes="64x64" href="/assets/brand/favicon-64.png" />
+    <link rel="apple-touch-icon" href="/assets/brand/apple-touch-icon.png" />
+    <link rel="preload" href="/fonts/inter/inter-latin.woff2" as="font" type="font/woff2" crossorigin />
     <!-- the opening shot's sky and ground start downloading right away, alongside the script -->
     <script>
       // only the 3D site needs these (not the TOSL ID page)
-      if (!location.pathname.startsWith("/id")) {
+      if (!location.pathname.startsWith("/id") && !location.pathname.startsWith("/account")) {
         for (const [as, href] of [
         ["fetch", "/assets/hdri/kloofendal_48d_partly_cloudy_puresky_1k.hdr"],
         ["image", "/assets/textures/concrete_wall_008_diff_1k.webp"],

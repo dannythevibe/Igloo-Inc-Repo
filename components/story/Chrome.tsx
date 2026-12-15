@@ -1,9 +1,12 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
+import { Logo } from "../brand/Logo";
+import { ParticleWordmark } from "./ParticleWordmark";
+import { season, subscribeSeason, toggleWinter } from "./season";
 import { footer, products, stats, studio } from "./content";
 import { activeScene, B, GATE, STORY_END } from "./timeline";
 import { emit, smoothstep, story, subscribe } from "./store";
 import { intro, INTRO, introTime } from "./intro";
-import { Moon, Sun } from "lucide-react";
+import { Moon, Sun, Snowflake } from "lucide-react";
 import { destinationUnits, finishReception, setJump } from "./Reception";
 import { subscribeTheme, theme, toggleTheme } from "./theme";
 
@@ -20,10 +23,28 @@ function ThemeToggle({ className = "" }: { className?: string }) {
       onClick={toggleTheme}
       aria-label={night ? "Switch to day" : "Switch to night"}
       title={night ? "Switch to day" : "Switch to night"}
-      className={`relative grid size-9 cursor-pointer place-items-center rounded-full border border-current/20 transition-colors hover:bg-current/10 ${className}`}
+      className={`relative grid size-9 cursor-pointer place-items-center rounded-xl border border-current/20 transition-colors hover:bg-current/10 ${className}`}
     >
       <Sun className={`absolute size-4 transition-all duration-500 ${night ? "rotate-90 scale-50 opacity-0" : "rotate-0 scale-100 opacity-100"}`} strokeWidth={1.6} />
       <Moon className={`absolute size-4 transition-all duration-500 ${night ? "rotate-0 scale-100 opacity-100" : "-rotate-90 scale-50 opacity-0"}`} strokeWidth={1.6} />
+    </button>
+  );
+}
+
+/** The holiday switch: snow and the lobby tree, on or off (only shown in season). */
+function WinterToggle({ className = "" }: { className?: string }) {
+  const on = useSyncExternalStore(subscribeSeason, () => season.on);
+  if (!season.available) return null;
+  return (
+    <button
+      onClick={toggleWinter}
+      aria-label={on ? "Turn off the snow" : "Turn on the snow"}
+      aria-pressed={on}
+      title={on ? "Turn off the snow" : "Turn on the snow"}
+      className={`relative grid size-9 cursor-pointer place-items-center rounded-xl border border-current/20 transition-colors hover:bg-current/10 ${className}`}
+    >
+      <Snowflake className={`size-4 transition-opacity duration-300 ${on ? "opacity-100" : "opacity-45"}`} strokeWidth={1.6} />
+      {!on && <span aria-hidden className="absolute h-px w-5 rotate-45 bg-current opacity-70" />}
     </button>
   );
 }
@@ -70,15 +91,11 @@ export function jumpTo(unit: number) {
     story.ready = true;
     story.gate = Infinity;
   }
+  // a jump that passes through the lift doesn't stop to ride it
+  story.noLiftUntil = performance.now() + 2500;
   emit();
   window.scrollTo({ top: unit * window.innerHeight, behavior: "smooth" });
 }
-
-const Shard = ({ className = "" }: { className?: string }) => (
-  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden>
-    <polygon points="6 3 18 3 22 9 12 22 2 9" />
-  </svg>
-);
 
 // where the directory board at reception leads
 destinationUnits.about = B.galleryStart - 0.2;
@@ -123,7 +140,7 @@ export function Header() {
       <header className={`fixed inset-x-0 top-0 z-50 transition-colors duration-500 ${tone}`}>
         <div className="flex h-16 items-center justify-between px-5 ipad:h-[72px] ipad:px-10">
           <button onClick={() => go(0)} className="flex cursor-pointer items-center gap-2 font-sans text-[16px] font-semibold tracking-tight">
-            <Shard className="size-4" />
+            <Logo className="size-[22px]" />
             TOS Labs
           </button>
           <nav aria-label="Main" className="hidden items-center gap-1 desktop-sm:flex">
@@ -131,17 +148,18 @@ export function Header() {
               <button
                 key={s.label}
                 onClick={() => go(s.unit)}
-                className={`relative cursor-pointer rounded-full px-4 py-2 font-tight text-[14px] transition-opacity ${section === s.label ? "opacity-100" : "opacity-65 hover:opacity-100"}`}
+                className={`relative cursor-pointer rounded-xl px-4 py-2 font-tight text-[14px] transition-opacity ${section === s.label ? "opacity-100" : "opacity-65 hover:opacity-100"}`}
               >
                 {s.label}
                 {section === s.label && <span className="absolute inset-x-4 -bottom-0.5 h-px bg-current" />}
               </button>
             ))}
+            <WinterToggle className="ml-2" />
             <ThemeToggle className="ml-2" />
             <a
               href="/id?mode=signin"
               onClick={(e) => openTOSLID(e, "signin")}
-              className="ml-3 rounded-full border border-white/40 px-4 py-2 font-lato text-[13px] font-bold text-white transition-colors hover:bg-white/10"
+              className="ml-3 rounded-xl border border-white/40 px-4 py-2 font-lato text-[13px] font-bold text-white transition-colors hover:bg-white/10"
             >
               Sign in
             </a>
@@ -150,10 +168,11 @@ export function Header() {
           <a
             href="/id?mode=signin"
             onClick={(e) => openTOSLID(e, "signin")}
-            className={`rounded-full border border-white/40 px-3.5 py-2 font-lato text-[12px] font-bold text-white transition-opacity ${open ? "pointer-events-none opacity-0" : "opacity-100"}`}
+            className={`rounded-xl border border-white/40 px-3.5 py-2 font-lato text-[12px] font-bold text-white transition-opacity ${open ? "pointer-events-none opacity-0" : "opacity-100"}`}
           >
             Sign in
           </a>
+          <WinterToggle />
           <ThemeToggle />
           <button
             onClick={() => setOpen((o) => !o)}
@@ -195,7 +214,7 @@ export function Header() {
               openTOSLID(e);
             }}
             style={{ transitionDelay: open ? `${80 + SECTIONS.length * 60}ms` : "0ms" }}
-            className={`mt-6 flex items-center justify-between rounded-full border border-white/20 px-5 py-3.5 transition-all duration-500 ${open ? "translate-y-0 opacity-100" : "translate-y-3 opacity-0"}`}
+            className={`mt-6 flex items-center justify-between rounded-xl border border-white/20 px-5 py-3.5 transition-all duration-500 ${open ? "translate-y-0 opacity-100" : "translate-y-3 opacity-0"}`}
           >
             <span className="font-lato text-[15px] font-bold">Sign in or create a TOSL ID</span>
             <span aria-hidden>→</span>
@@ -263,10 +282,9 @@ export function HeroInfo() {
         <a
           href="/id"
           onClick={(e) => openTOSLID(e)}
-          className="pointer-events-auto mt-4 inline-flex items-center gap-2 rounded-full bg-[#16171a] px-5 py-2.5 font-lato text-[13px] font-bold text-[#f1ece3] transition-opacity hover:opacity-85 in-data-[theme=night]:bg-[#f1ece3] in-data-[theme=night]:text-[#16171a] ipad:mt-5"
+          className="pointer-events-auto mt-4 inline-flex items-center rounded-xl bg-[#16171a] px-7 py-3 font-lato text-[13px] font-bold text-[#f1ece3] transition-opacity hover:opacity-85 in-data-[theme=night]:bg-[#f1ece3] in-data-[theme=night]:text-[#16171a] ipad:mt-5"
         >
           Get Started
-          <span aria-hidden>→</span>
         </a>
       </div>
       <div className="grid grid-cols-2 gap-x-6 gap-y-4 ipad:flex ipad:gap-10">
@@ -293,7 +311,7 @@ function Newsletter() {
         // TODO: connect to the mailing list provider; for now this only confirms on screen
         setSent(true);
       }}
-      className="flex w-full max-w-[420px] items-center gap-2 rounded-full border border-white/15 bg-white/5 p-1.5 pl-5 focus-within:border-white/35"
+      className="flex w-full max-w-[420px] items-center gap-2 rounded-2xl border border-white/15 bg-white/5 p-1.5 pl-5 focus-within:border-white/35"
     >
       <label htmlFor="notify" className="sr-only">
         Email address
@@ -307,7 +325,7 @@ function Newsletter() {
         placeholder="you@company.com"
         className="min-w-0 flex-1 bg-transparent font-tight text-[15px] text-white placeholder:text-white/35 focus:outline-none"
       />
-      <button type="submit" className="cursor-pointer rounded-full bg-[#e9fff1] px-5 py-2.5 font-lato text-[13px] font-bold text-[#06140c] transition-transform hover:-translate-y-0.5">
+      <button type="submit" className="cursor-pointer rounded-xl bg-[#e9fff1] px-5 py-2.5 font-lato text-[13px] font-bold text-[#06140c] transition-transform hover:-translate-y-0.5">
         Notify me
       </button>
     </form>
@@ -321,13 +339,12 @@ export function Footer() {
   return (
     <footer
       style={{ opacity: o }}
-      className={`fixed inset-0 z-30 overflow-y-auto bg-gradient-to-b from-[#010703]/30 via-[#010703]/75 to-[#010703]/95 text-[#eaf7ee] ${o < 0.9 ? "pointer-events-none" : ""}`}
+      className={`fixed inset-0 z-30 overflow-y-auto bg-gradient-to-b from-[#010703]/35 via-[#010703]/55 to-[#010703]/75 text-[#eaf7ee] backdrop-blur-xl backdrop-saturate-[1.2] ${o < 0.9 ? "pointer-events-none" : ""}`}
     >
       <div className="mx-auto flex min-h-full max-w-[1240px] flex-col justify-between px-5 pt-28 pb-8 ipad:px-10">
         <div className="grid gap-12 desktop-sm:grid-cols-[1.2fr_1fr]">
           <div>
-            <p className="font-mono text-[11px] uppercase tracking-[0.25em] text-[#7dffb0]">// End of the tour</p>
-            <h2 className="mt-4 font-instrument-serif text-[52px] leading-[0.98] tracking-[-1px] ipad:text-[84px]">
+            <h2 className="font-instrument-serif text-[52px] leading-[0.98] tracking-[-1px] ipad:text-[84px]">
               Let's build
               <br />
               something real.
@@ -397,9 +414,8 @@ export function Footer() {
         </div>
 
         <div className="mt-16">
-          <p aria-hidden className="select-none font-instrument-serif text-[22vw] leading-[0.8] tracking-[-0.04em] text-white/[0.07] desktop-sm:text-[17vw]">
-            TOS Labs
-          </p>
+          {/* the wordmark in particles: it gathers itself, and scatters from the pointer */}
+          <ParticleWordmark className="h-[19vw] w-full touch-pan-y desktop-sm:h-[13.5vw]" />
           <div className="mt-6 flex flex-col gap-3 border-t border-white/10 pt-5 font-mono text-[10px] uppercase tracking-[0.2em] text-white/45 ipad:flex-row ipad:items-center ipad:justify-between">
             <span>
               © {new Date().getFullYear()} TOS Labs · A subsidiary of {studio.name}

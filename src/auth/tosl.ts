@@ -1,27 +1,15 @@
+import { authClient } from "./client";
+
 /**
  * TOSL ID: one account for every product TOS Labs makes.
  *
- * This is the only place the auth page talks to an identity provider. Right
- * now there is NO backend, so every call resolves to `{ ok: false, reason:
- * "not-connected" }` and the page shows a friendly "not open yet" notice.
- * Nothing is stored and nothing is faked.
+ * The auth page calls only these functions. They talk to Neon Auth (Managed
+ * Better Auth) through ./client. If VITE_NEON_AUTH_URL isn't set, every call
+ * resolves to `not-connected` and the page shows a friendly notice instead.
  *
- * To connect a real provider, replace the bodies below (keep the signatures):
- *
- *   - Neon Auth (Managed Better Auth) / Better Auth: `authClient.signIn.social({ provider: "google" | "apple" })`,
- *     `authClient.signUp.email({ email, password, name })`, `authClient.signIn.email({ email, password })`.
- *   - Firebase Auth: `signInWithPopup(auth, new GoogleAuthProvider())`, `new OAuthProvider("apple.com")`,
- *     `createUserWithEmailAndPassword`, `signInWithEmailAndPassword`.
- *   - Clerk / Auth0: their hosted flows or SDK equivalents.
- *
- * Google and Apple both need OAuth client credentials registered to this domain:
- *   - Google: an OAuth 2.0 Client ID (Google Cloud Console), with the site's origin and redirect URI allowed.
- *   - Apple: an Apple Developer account, a Services ID for "Sign in with Apple", a key, and the verified domain.
- * Keep secrets on the server (or in the provider's dashboard), never in this file.
- *
- * A single TOSL ID across products is usually done by running one identity
- * service at an auth domain (e.g. id.<your-domain>) that every product signs in
- * against (OIDC), so the same account and session work everywhere.
+ * Google: works in development on Neon's shared credentials; production needs
+ * your own Google OAuth client. Apple: always needs your own Services ID, key,
+ * Team ID and Key ID, and an HTTPS site (Apple refuses localhost). See README.
  */
 
 export type AuthResult =
@@ -31,27 +19,72 @@ export type AuthResult =
 const NOT_CONNECTED: AuthResult = {
   ok: false,
   reason: "not-connected",
-  message: "TOSL ID isn't open just yet. We're finishing it now. Leave your email on the main site and we'll tell you the moment it's live.",
+  message: "TOSL ID isn't open just yet. We're finishing it now.",
 };
 
-const pending = () => new Promise<AuthResult>((r) => setTimeout(() => r(NOT_CONNECTED), 650));
+/** Where a signed-in user lands. */
+const HOME = "/account";
 
-export function signInWithGoogle(): Promise<AuthResult> {
-  // TODO: connect Google (OAuth client ID required). See the note at the top of this file.
-  return pending();
+type BAError = { message?: string; status?: number; code?: string } | null | undefined;
+
+/** Turn a provider error into a sentence a person can act on. */
+function explain(error: BAError, fallback: string): AuthResult {
+  const code = (error?.code || "").toUpperCase();
+  const msg = error?.message || "";
+  if (code.includes("INVALID_EMAIL_OR_PASSWORD") || /invalid (email|password)/i.test(msg))
+    return { ok: false, reason: "invalid", message: "That email and password don't match. Check them and try again." };
+  if (code.includes("USER_ALREADY_EXISTS") || /already exists/i.test(msg))
+    return { ok: false, reason: "invalid", message: "There's already a TOSL ID with that email. Sign in instead." };
+  if (code.includes("PASSWORD_TOO_SHORT")) return { ok: false, reason: "invalid", message: "That password is too short." };
+  if (error?.status === 429) return { ok: false, reason: "error", message: "Too many attempts. Wait a minute, then try again." };
+  return { ok: false, reason: "error", message: msg || fallback };
 }
 
-export function signInWithApple(): Promise<AuthResult> {
-  // TODO: connect Sign in with Apple (Services ID + key required). See the note at the top of this file.
-  return pending();
+async function social(provider: "google" | "apple"): Promise<AuthResult> {
+  if (!authClient) return NOT_CONNECTED;
+  try {
+    // leaves the page for Google / Apple, then returns to the dashboard
+    const { error } = await authClient.signIn.social({ provider, callbackURL: window.location.origin + HOME });
+    if (error) return explain(error, `Couldn't reach ${provider === "google" ? "Google" : "Apple"}. Please try again.`);
+    return { ok: false, reason: "cancelled", message: "" }; // the browser is navigating away
+  } catch {
+    return { ok: false, reason: "error", message: "Couldn't start sign-in. Check your connection and try again." };
+  }
 }
 
-export function signUpWithEmail(_input: { name: string; email: string; password: string }): Promise<AuthResult> {
-  // TODO: create the account with the provider (and send the verification email).
-  return pending();
+export const signInWithGoogle = () => social("google");
+export const signInWithApple = () => social("apple");
+
+export async function signUpWithEmail(input: { name: string; email: string; password: string }): Promise<AuthResult> {
+  if (!authClient) return NOT_CONNECTED;
+  try {
+    const { data, error } = await authClient.signUp.email(input);
+    if (error || !data?.user) return explain(error, "Couldn't create your TOSL ID. Please try again.");
+    return { ok: true, user: { id: data.user.id, email: data.user.email, name: data.user.name } };
+  } catch {
+    return { ok: false, reason: "error", message: "Couldn't reach TOSL ID. Check your connection and try again." };
+  }
 }
 
-export function signInWithEmail(_input: { email: string; password: string }): Promise<AuthResult> {
-  // TODO: sign in with the provider.
-  return pending();
+export async function signInWithEmail(input: { email: string; password: string }): Promise<AuthResult> {
+  if (!authClient) return NOT_CONNECTED;
+  try {
+    const { data, error } = await authClient.signIn.email(input);
+    if (error || !data?.user) return explain(error, "Couldn't sign you in. Please try again.");
+    return { ok: true, user: { id: data.user.id, email: data.user.email, name: data.user.name } };
+  } catch {
+    return { ok: false, reason: "error", message: "Couldn't reach TOSL ID. Check your connection and try again." };
+  }
+}
+
+/** Email a password-reset link. */
+export async function requestPasswordReset(email: string): Promise<AuthResult> {
+  if (!authClient) return NOT_CONNECTED;
+  try {
+    const { error } = await authClient.requestPasswordReset({ email, redirectTo: window.location.origin + "/id?mode=reset" });
+    if (error) return explain(error, "Couldn't send the reset email. Please try again.");
+    return { ok: false, reason: "cancelled", message: "If there's a TOSL ID for that email, a reset link is on its way." };
+  } catch {
+    return { ok: false, reason: "error", message: "Couldn't reach TOSL ID. Check your connection and try again." };
+  }
 }

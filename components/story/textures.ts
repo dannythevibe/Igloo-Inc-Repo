@@ -3,8 +3,8 @@ import type { Painting, Product } from "./content";
 
 /** Every texture is drawn in code: no image downloads, no third-party art. */
 
-export const SERIF = '"Instrument Serif", Georgia, serif';
-export const SANS = '"Inter Tight", Inter, system-ui, sans-serif';
+export const SERIF = '"Inter", system-ui, sans-serif';
+export const SANS = '"Inter", system-ui, sans-serif';
 export const MONO = 'ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace';
 
 function canvas(w: number, h = w) {

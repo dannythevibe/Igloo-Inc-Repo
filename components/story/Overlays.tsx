@@ -6,6 +6,8 @@ import { useProgress } from "@react-three/drei";
 import { INTRO, introTime } from "./intro";
 import { Footer, Header, HeroInfo } from "./Chrome";
 import { ReceptionUI } from "./Reception";
+import { LiftUI } from "./Lift";
+import { Logo } from "../brand/Logo";
 
 /** Re-render only when the selected value changes. */
 function useStory<V>(select: () => V): V {
@@ -60,7 +62,7 @@ function useIntroClock() {
 }
 
 /**
- * A quick 0 → 100 count. It follows the real download progress, but eases
+ * A quick 0 → 100 progress (drawn as the logo filling up). It follows the real download progress, but eases
  * towards it every frame (and creeps forward on its own while a big file is
  * in flight), so it always reads as one smooth, fast count, never stuck and
  * never going backwards. It lands on 100 the moment the scene is ready.
@@ -91,25 +93,29 @@ function useLoadCount() {
   return n;
 }
 
+/** The loader: the TOS Labs mark, filling up from the bottom as the site loads. */
 function Loader() {
   const n = useLoadCount();
   const s = useIntroClock();
-  // fade out once the count has landed on 100 (and the intro has begun)
+  // fade out once the fill has reached the top (and the intro has begun)
   const gone = n >= 100 && s >= 0.15;
   return (
     <div
-      className={`pointer-events-none fixed inset-0 z-[60] flex items-center justify-center bg-[#c4c3bf] transition-opacity duration-500 in-data-[theme=night]:bg-[#0c0d11] in-data-[theme=night]:[&_*]:border-white/15 ${gone ? "opacity-0" : "opacity-100"}`}
+      className={`pointer-events-none fixed inset-0 z-[60] flex items-center justify-center bg-[#c4c3bf] transition-opacity duration-500 in-data-[theme=night]:bg-[#0c0d11] ${gone ? "opacity-0" : "opacity-100"}`}
       aria-hidden={gone}
+      role="progressbar"
+      aria-label="Loading TOS Labs"
+      aria-valuemin={0}
+      aria-valuemax={100}
+      aria-valuenow={n}
     >
-      <div className="flex flex-col items-center gap-3 text-[#1b1a18] in-data-[theme=night]:text-[#f1ece3]">
-        <span className="font-mono text-[44px] leading-none tabular-nums tracking-tight ipad:text-[56px]">
-          {n}
-          <span className="ml-1 align-top text-[14px] opacity-50">%</span>
-        </span>
-        <div className="h-px w-32 overflow-hidden bg-current/15">
-          <div className="h-full bg-current/70" style={{ width: `${Math.max(1, n)}%` }} />
+      <div className="relative size-[84px] text-[#1b1a18] ipad:size-[96px] in-data-[theme=night]:text-[#f1ece3]">
+        {/* the empty mark */}
+        <Logo className="absolute inset-0 size-full opacity-[0.14]" />
+        {/* and the same mark, revealed from the bottom up */}
+        <div className="absolute inset-0" style={{ clipPath: `inset(${100 - Math.max(2, n)}% 0 0 0)` }}>
+          <Logo className="absolute inset-0 size-full" />
         </div>
-        <span className="font-mono text-[9px] uppercase tracking-[0.35em] opacity-50">TOS Labs</span>
       </div>
     </div>
   );
@@ -249,11 +255,11 @@ function ProjectsUI() {
       {p && (
         <div className="fixed bottom-8 left-1/2 z-30 -translate-x-1/2">
           {p.href && p.href !== "#" ? (
-            <a href={p.href} target="_blank" rel="noopener noreferrer" className="rounded-full border border-white/15 bg-black/40 px-5 py-2.5 font-mono text-[11px] uppercase tracking-[0.18em] text-white backdrop-blur-md hover:bg-black/60">
+            <a href={p.href} target="_blank" rel="noopener noreferrer" className="rounded-xl border border-white/15 bg-black/40 px-5 py-2.5 font-mono text-[11px] uppercase tracking-[0.18em] text-white backdrop-blur-md hover:bg-black/60">
               {p.status} · Open {p.name} ↗
             </a>
           ) : (
-            <span className="rounded-full border border-white/15 bg-black/40 px-5 py-2.5 font-mono text-[11px] uppercase tracking-[0.18em] text-white/80 backdrop-blur-md">
+            <span className="rounded-xl border border-white/15 bg-black/40 px-5 py-2.5 font-mono text-[11px] uppercase tracking-[0.18em] text-white/80 backdrop-blur-md">
               {p.status} · {p.name}
             </span>
           )}
@@ -312,6 +318,7 @@ export function Overlays() {
       <HeroInfo />
       <ReceptionUI />
       <GalleryCard />
+      <LiftUI />
       <Conversation />
       <ProjectsUI />
       <Progress />

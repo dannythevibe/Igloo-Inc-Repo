@@ -41,7 +41,32 @@ export function warm(gl: THREE.WebGLRenderer, root: THREE.Object3D, camera: THRE
     hidden.forEach((o) => (o.visible = false));
     parents.forEach((o) => (o.visible = false));
   }
-  return done.catch(() => {});
+  // once compiled, look up each new shader's uniforms ahead of time, one per frame
+  // (three does this lazily on first draw, and on some GPUs it blocks for a while)
+  return done.catch(() => {}).then(() => primeUniforms(gl, root));
+}
+
+function primeUniforms(gl: THREE.WebGLRenderer, root: THREE.Object3D): Promise<void> {
+  const props = (gl as unknown as { properties: { get(m: THREE.Material): { currentProgram?: { getUniforms(): unknown } } } }).properties;
+  const progs = new Set<{ getUniforms(): unknown }>();
+  root.traverse((o) => {
+    const m = (o as THREE.Mesh).material;
+    if (!m) return;
+    for (const mat of Array.isArray(m) ? m : [m]) {
+      const p = props.get(mat).currentProgram;
+      if (p) progs.add(p);
+    }
+  });
+  const list = [...progs];
+  return new Promise((resolve) => {
+    const step = () => {
+      const t0 = performance.now();
+      while (list.length && performance.now() - t0 < 6) list.pop()!.getUniforms();
+      if (list.length) requestAnimationFrame(step);
+      else resolve();
+    };
+    step();
+  });
 }
 
 /**
@@ -52,8 +77,12 @@ export function warm(gl: THREE.WebGLRenderer, root: THREE.Object3D, camera: THRE
 const queue: THREE.Texture[] = [];
 let upload: ((t: THREE.Texture) => void) | null = null;
 
+let boundTo: THREE.WebGLRenderer | null = null;
 export function queueUploads(gl: THREE.WebGLRenderer) {
-  if (upload) return;
+  if (boundTo === gl) return;
+  // a new renderer (first start, or a rebuild after the GPU reset): start a fresh queue
+  boundTo = gl;
+  queue.length = 0;
   upload = gl.initTexture.bind(gl);
   gl.initTexture = (t: THREE.Texture) => void queue.push(t);
 }
@@ -161,7 +190,9 @@ export function warmNew(gl: THREE.WebGLRenderer, scene: THREE.Scene, camera: THR
   if (busy) return;
   const props = (gl as unknown as { properties: { get(m: THREE.Material): { currentProgram?: unknown } } }).properties;
   const fresh: THREE.Object3D[] = [];
-  scene.traverse((o) => {
+  // only what would be drawn right now: hidden parts (a room still waiting on its own
+  // warm-up, say) are compiled by whoever shows them
+  scene.traverseVisible((o) => {
     const m = o as THREE.Mesh;
     if (!m.material || o.layers.mask !== 1) return;
     const mats = Array.isArray(m.material) ? m.material : [m.material];

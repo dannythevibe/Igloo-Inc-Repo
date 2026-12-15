@@ -37,3 +37,7 @@
   - *Water Lilies*, Claude Monet, 1906: https://commons.wikimedia.org/wiki/File:Claude_Monet_-_Water_Lilies_-_1906,_Ryerson.jpg (Public domain)
 
 All other textures are drawn in code at runtime.
+
+## Lift hand
+
+- `models/hand-right.glb`: the generic right hand from the WebXR Input Profiles project (immersive-web/webxr-input-profiles, MIT licence), via `@webxr-input-profiles/assets` 1.0.19. Posed and re-materialled in `components/story/Hand3D.tsx`.

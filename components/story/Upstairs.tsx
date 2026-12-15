@@ -1,12 +1,15 @@
-import { useMemo, useRef } from "react";
+import { Suspense, useMemo, useRef } from "react";
 import { useFrame } from "@react-three/fiber";
+import { useTexture } from "@react-three/drei";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
+import { Warm } from "./WarmGroup";
 import * as THREE from "three";
-import { B, CORRIDOR, LIFT, PASSAGE } from "./timeline";
+import { B, CORRIDOR, EYE, LIFT, PASSAGE } from "./timeline";
 import { smoothstep, story, viewer } from "./store";
 import { products } from "./content";
 import { MONO, SANS, radialTexture } from "./textures";
 import { Passage } from "./Passage";
+import { artUrl, fit, prepArt } from "./art";
 
 /**
  * The way up to the projects: the lift on the lobby's right-hand wall (landing
@@ -40,7 +43,7 @@ const CAR_X = LIFT.carX0; // the car sits just behind the building's outer wall
 /** The floor shown on the displays, from the camera's height. */
 function floorLabel(camY: number, camX: number) {
   if (camY < 3) return "G";
-  return String(Math.min(4, Math.max(1, Math.round((camY - 1.7) / 3.5))));
+  return String(Math.min(4, Math.max(1, Math.round((camY - EYE) / 3.5))));
 }
 
 function displayTexture() {
@@ -233,7 +236,7 @@ function Car({ mats, display }: { mats: Mats; display: THREE.Texture }) {
     g.visible = viewer.inside;
     // the car rides with the camera whenever the camera is in it
     const inCar = camera.position.x > CAR_X + 0.1;
-    const y = inCar ? THREE.MathUtils.clamp(camera.position.y - 1.7, 0, LIFT.upY) : camera.position.y > 8 ? LIFT.upY : 0;
+    const y = inCar ? THREE.MathUtils.clamp(camera.position.y - EYE, 0, LIFT.upY) : camera.position.y > 8 ? LIFT.upY : 0;
     g.position.y = y;
     const o = y < 0.01 ? groundOpen(story.t) : y > LIFT.upY - 0.01 ? topOpen(story.t) : 0;
     if (left.current) left.current.position.z = -w / 4 - o * (w / 2 - 0.03);
@@ -249,6 +252,7 @@ function Car({ mats, display }: { mats: Mats; display: THREE.Texture }) {
       <mesh geometry={geo.light} material={mats.panel} />
       <mesh ref={left} geometry={leaf} material={mats.steel} position={[0.04, h / 2, -w / 4]} />
       <mesh ref={right} geometry={leaf} material={mats.steel} position={[0.052, h / 2, w / 4]} />
+      <CarInterior />
       {/* button panel and display beside the door, inside */}
       <group position={[0.16, 0, w / 2 + 0.28]}>
         <mesh position={[0, 1.25, 0]} material={mats.darkSteel}>
@@ -268,14 +272,297 @@ function Car({ mats, display }: { mats: Mats; display: THREE.Texture }) {
   );
 }
 
+// ── the car's bespoke interior ───────────────────────────────────────────────
+/** The car floor: dark stone with a bronze border inlay and the TOS mark in a medallion. */
+function carFloorTexture(mark: HTMLImageElement | null) {
+  const S = 1024;
+  const c = document.createElement("canvas");
+  c.width = c.height = S;
+  const x = c.getContext("2d")!;
+  const g = x.createLinearGradient(0, 0, S, S);
+  g.addColorStop(0, "#1b1a19");
+  g.addColorStop(1, "#0f0e0d");
+  x.fillStyle = g;
+  x.fillRect(0, 0, S, S);
+  // faint veining
+  const r = rng(5);
+  x.strokeStyle = "rgba(200,190,175,0.07)";
+  for (let i = 0; i < 26; i++) {
+    x.lineWidth = 0.6 + r() * 1.6;
+    x.beginPath();
+    let px = r() * S, py = r() * S;
+    x.moveTo(px, py);
+    for (let k = 0; k < 8; k++) x.lineTo((px += (r() - 0.3) * 160), (py += (r() - 0.5) * 120));
+    x.stroke();
+  }
+  // bronze border, a second fine line, and the medallion
+  x.strokeStyle = "#a07a4c";
+  x.lineWidth = 10;
+  x.strokeRect(70, 70, S - 140, S - 140);
+  x.lineWidth = 3;
+  x.strokeRect(100, 100, S - 200, S - 200);
+  x.lineWidth = 6;
+  x.beginPath();
+  x.arc(S / 2, S / 2, 210, 0, Math.PI * 2);
+  x.stroke();
+  x.lineWidth = 2;
+  x.beginPath();
+  x.arc(S / 2, S / 2, 186, 0, Math.PI * 2);
+  x.stroke();
+  if (mark) {
+    x.globalAlpha = 0.55;
+    x.drawImage(mark, S / 2 - 140, S / 2 - 140, 280, 280);
+    x.globalAlpha = 1;
+  }
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.anisotropy = 8;
+  return t;
+}
+
+/** The mirror's etching: the TOS mark, faint, as if frosted into the glass. */
+function etchTexture(mark: HTMLImageElement | null) {
+  const c = document.createElement("canvas");
+  c.width = 512;
+  c.height = 820;
+  const x = c.getContext("2d")!;
+  x.fillStyle = "#000";
+  x.fillRect(0, 0, 512, 820);
+  if (mark) {
+    x.globalAlpha = 0.9;
+    x.drawImage(mark, 156, 250, 200, 200);
+  }
+  x.globalAlpha = 1;
+  x.fillStyle = "#fff";
+  x.font = `600 30px ${SANS}`;
+  x.textAlign = "center";
+  x.fillText("TOS LABS", 256, 510);
+  return new THREE.CanvasTexture(c);
+}
+
+function CarInterior() {
+  const { carD: d, carW: cw, carH: ch } = LIFT;
+  const x0 = 0.08;
+  const x1 = x0 + d;
+  const zi = cw / 2 - 0.012; // just inside the side walls
+  const mark = useMemo(() => {
+    const img = new Image();
+    img.src = "/assets/brand/tos-mark-white.png";
+    return img;
+  }, []);
+  const tex = useMemo(() => {
+    const floor = carFloorTexture(null);
+    const etch = etchTexture(null);
+    // draw the mark in once it has loaded (one more upload each)
+    mark.onload = () => {
+      const f = carFloorTexture(mark);
+      floor.image = f.image;
+      floor.needsUpdate = true;
+      const e = etchTexture(mark);
+      etch.image = e.image;
+      etch.needsUpdate = true;
+    };
+    return { floor, etch, walnut: walnutTexture() };
+  }, [mark]);
+  const geo = useMemo(() => {
+    const wood: THREE.BufferGeometry[] = [];
+    const bronze: THREE.BufferGeometry[] = [];
+    const led: THREE.BufferGeometry[] = [];
+    // three walnut panels down each side, with bronze reveals between them
+    const xs = [x0 + 0.3, x0 + 1.0, x0 + 1.7, x1 - 0.05];
+    for (const s of [-1, 1]) {
+      for (let i = 0; i < 3; i++) {
+        const a = xs[i] + 0.012, b = xs[i + 1] - 0.012;
+        // facing into the car: +z on the left wall, -z on the right
+        const g = new THREE.PlaneGeometry(b - a, ch - 0.32);
+        if (s > 0) g.rotateY(Math.PI);
+        wood.push(g.translate((a + b) / 2, 0.14 + (ch - 0.32) / 2, s * zi));
+      }
+      for (const x of xs) bronze.push(new THREE.BoxGeometry(0.014, ch - 0.3, 0.008).translate(x, 0.14 + (ch - 0.3) / 2, s * (zi - 0.002)));
+      // the handrail on standoffs
+      bronze.push(new THREE.CylinderGeometry(0.018, 0.018, d - 0.5, 16).rotateZ(Math.PI / 2).translate(x0 + 0.25 + (d - 0.5) / 2, 0.94, s * (zi - 0.07)));
+      for (const x of [x0 + 0.45, x1 - 0.35]) bronze.push(new THREE.CylinderGeometry(0.008, 0.008, 0.07, 10).rotateX(Math.PI / 2).translate(x, 0.94, s * (zi - 0.035)));
+      // a skirting of bronze, and a lit cove in each back corner
+      bronze.push(new THREE.BoxGeometry(d - 0.05, 0.12, 0.01).translate(x0 + d / 2, 0.07, s * (zi - 0.004)));
+      led.push(new THREE.BoxGeometry(0.012, ch - 0.3, 0.012).translate(x1 - 0.025, 0.14 + (ch - 0.3) / 2, s * (zi - 0.02)));
+    }
+    // the back wall: walnut either side of a bronze-framed mirror
+    for (const s of [-1, 1]) {
+      const w = cw / 2 - 0.66;
+      wood.push(new THREE.PlaneGeometry(w, ch - 0.32).rotateY(-Math.PI / 2).translate(x1 - 0.012, 0.14 + (ch - 0.32) / 2, s * (0.66 + w / 2)));
+    }
+    const mirror = new THREE.PlaneGeometry(1.2, 1.95).rotateY(-Math.PI / 2).translate(x1 - 0.014, 0.42 + 0.975, 0);
+    const etch = mirror.clone().translate(-0.002, 0, 0);
+    for (const [y, h] of [[0.42 - 0.02, 0.04], [0.42 + 1.95 + 0.02, 0.04]] as const) bronze.push(new THREE.BoxGeometry(0.02, h, 1.28).translate(x1 - 0.02, y, 0));
+    for (const s of [-1, 1]) bronze.push(new THREE.BoxGeometry(0.02, 2.03, 0.04).translate(x1 - 0.02, 0.42 + 0.975, s * 0.62));
+    // the ceiling: a dark coffer with a lit ring and four downlights
+    const coffer = new THREE.PlaneGeometry(d - 0.1, cw - 0.1).rotateX(Math.PI / 2).translate(x0 + d / 2, ch - 0.015, 0);
+    led.push(new THREE.TorusGeometry(0.62, 0.012, 8, 96).rotateX(Math.PI / 2).translate(x0 + d / 2, ch - 0.03, 0));
+    for (const [dx, dz] of [[-0.7, -0.7], [0.7, -0.7], [-0.7, 0.7], [0.7, 0.7]]) led.push(new THREE.CircleGeometry(0.035, 16).rotateX(Math.PI / 2).translate(x0 + d / 2 + dx, ch - 0.02, dz));
+    const floor = new THREE.PlaneGeometry(d - 0.02, cw - 0.02).rotateX(-Math.PI / 2).translate(x0 + d / 2, 0.003, 0);
+    return { wood: mergeGeometries(wood)!, bronze: mergeGeometries(bronze)!, led: mergeGeometries(led)!, mirror, etch, coffer, floor };
+  }, [d, cw, ch, x1, zi]);
+  const m = useMemo(
+    () => ({
+      wood: new THREE.MeshStandardMaterial({ map: tex.walnut, color: "#c9b3a0", roughness: 0.42, metalness: 0.05 }),
+      bronze: new THREE.MeshStandardMaterial({ color: "#9a7448", metalness: 1, roughness: 0.28 }),
+      led: new THREE.MeshBasicMaterial({ color: new THREE.Color(2.6, 2.25, 1.8), toneMapped: false }),
+      mirror: new THREE.MeshStandardMaterial({ color: "#14161a", metalness: 1, roughness: 0.06, envMapIntensity: 1.2 }),
+      etch: new THREE.MeshBasicMaterial({ alphaMap: tex.etch, color: new THREE.Color(0.75, 0.72, 0.66), transparent: true, opacity: 0.35, depthWrite: false }),
+      coffer: new THREE.MeshStandardMaterial({ color: "#0d0e10", roughness: 0.6 }),
+      floor: new THREE.MeshStandardMaterial({ map: tex.floor, roughness: 0.18, metalness: 0.2, envMapIntensity: 1.0 }),
+    }),
+    [tex],
+  );
+  return (
+    <group>
+      <mesh geometry={geo.floor} material={m.floor} />
+      <mesh geometry={geo.wood} material={m.wood} />
+      <mesh geometry={geo.bronze} material={m.bronze} />
+      <mesh geometry={geo.mirror} material={m.mirror} />
+      <mesh geometry={geo.etch} material={m.etch} />
+      <mesh geometry={geo.coffer} material={m.coffer} />
+      <mesh geometry={geo.led} material={m.led} />
+    </group>
+  );
+}
+
 // ── the corridor ─────────────────────────────────────────────────────────────
 const ROOM_XS = [13, 8.6, 4.2, -0.2, -4.6, -9, -13.4, -17.4];
 const EXTRA = ["Kora", "Atlas", "Mosaic", "Ember", "Harbour", "Lumen", "Okapi", "Sable", "Tidal", "Vesper"];
+/** Prints hung in alternate gaps between the doors (portrait works from the gallery's set). */
+const PRINTS = ["wanderer", "milkmaid", "parasol", "cafe_terrace", "ballet_class", "flaming_june"];
+const PRINT_ASPECT: Record<string, number> = { wanderer: 0.7795, milkmaid: 0.892, parasol: 0.805, cafe_terrace: 0.7975, ballet_class: 0.8707, flaming_june: 0.9992 };
+
+function rng(seed: number) {
+  return () => ((seed = (seed * 9301 + 49297) % 233280) / 233280);
+}
+
+/** Dark walnut: long, slightly wavering grain. */
+function walnutTexture() {
+  const c = document.createElement("canvas");
+  c.width = 256;
+  c.height = 1024;
+  const ctx = c.getContext("2d")!;
+  ctx.fillStyle = "#3b2618";
+  ctx.fillRect(0, 0, 256, 1024);
+  const r = rng(17);
+  for (let i = 0; i < 140; i++) {
+    const x = r() * 256;
+    const wv = 2 + r() * 6;
+    const light = r() > 0.55;
+    ctx.strokeStyle = light ? `rgba(120,80,48,${0.12 + r() * 0.2})` : `rgba(16,9,5,${0.15 + r() * 0.3})`;
+    ctx.lineWidth = 0.6 + r() * 2.6;
+    ctx.beginPath();
+    for (let y = 0; y <= 1024; y += 32) ctx.lineTo(x + Math.sin(y * 0.006 + i) * wv, y);
+    ctx.stroke();
+  }
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.anisotropy = 4;
+  return t;
+}
+
+/** Plaster: a soft, uneven trowelled surface (used as bump and roughness). */
+function plasterTexture() {
+  const c = document.createElement("canvas");
+  c.width = c.height = 512;
+  const ctx = c.getContext("2d")!;
+  ctx.fillStyle = "#808080";
+  ctx.fillRect(0, 0, 512, 512);
+  const r = rng(5);
+  for (let i = 0; i < 2600; i++) {
+    const v = 100 + r() * 60;
+    ctx.fillStyle = `rgba(${v},${v},${v},${0.05 + r() * 0.08})`;
+    const x = r() * 512;
+    const y = r() * 512;
+    const rad = 4 + r() * 26;
+    for (const [dx, dy] of [[0, 0], [512, 0], [-512, 0], [0, 512], [0, -512]]) {
+      ctx.beginPath();
+      ctx.ellipse(x + dx, y + dy, rad * 1.6, rad, r() * 3, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+  const t = new THREE.CanvasTexture(c);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.repeat.set(2, 1.2);
+  return t;
+}
+
+/** The runner: charcoal wool with two fine bronze borders (u runs along the corridor). */
+function runnerTexture() {
+  const c = document.createElement("canvas");
+  c.width = 256;
+  c.height = 256;
+  const ctx = c.getContext("2d")!;
+  ctx.fillStyle = "#26231f";
+  ctx.fillRect(0, 0, 256, 256);
+  const r = rng(29);
+  for (let i = 0; i < 4000; i++) {
+    const v = 30 + r() * 30;
+    ctx.fillStyle = `rgba(${v + 6},${v + 3},${v},0.35)`;
+    ctx.fillRect(r() * 256, r() * 256, 1 + r() * 2, 1);
+  }
+  ctx.fillStyle = "#151311";
+  ctx.fillRect(0, 0, 256, 14);
+  ctx.fillRect(0, 242, 256, 14);
+  ctx.fillStyle = "#8a6a43";
+  ctx.fillRect(0, 22, 256, 3);
+  ctx.fillRect(0, 231, 256, 3);
+  ctx.fillRect(0, 30, 256, 1);
+  ctx.fillRect(0, 225, 256, 1);
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.wrapS = THREE.RepeatWrapping;
+  t.anisotropy = 4;
+  return t;
+}
+
+/** Corridor-only materials: darker, quieter and less reflective than the lobby's, so it reads moody, not washed out. */
+function useCorridorMats() {
+  return useMemo(() => {
+    const plaster = plasterTexture();
+    const walnut = walnutTexture();
+    const runner = runnerTexture();
+    const glow = radialTexture();
+    return {
+      wall: new THREE.MeshStandardMaterial({ color: "#6f665d", roughness: 0.95, bumpMap: plaster, bumpScale: 0.6, roughnessMap: plaster, envMapIntensity: 0.1 }),
+      floor: new THREE.MeshStandardMaterial({ color: "#2a221c", roughness: 0.24, metalness: 0.05, envMapIntensity: 0.22 }),
+      void: new THREE.MeshBasicMaterial({ color: "#0b0a09" }),
+      slat: new THREE.MeshStandardMaterial({ map: walnut, color: "#9a7a62", roughness: 0.62, envMapIntensity: 0.15 }),
+      leaf: new THREE.MeshStandardMaterial({ map: walnut, roughness: 0.5, envMapIntensity: 0.2 }),
+      black: new THREE.MeshStandardMaterial({ color: "#121214", metalness: 0.55, roughness: 0.45, envMapIntensity: 0.2 }),
+      bronze: new THREE.MeshStandardMaterial({ color: "#7a5c38", metalness: 0.85, roughness: 0.36, envMapIntensity: 0.35 }),
+      gap: new THREE.MeshBasicMaterial({ color: "#060505" }),
+      rug: new THREE.MeshStandardMaterial({ map: runner, color: "#8a7462", roughness: 1, envMapIntensity: 0 }),
+      slot: new THREE.MeshBasicMaterial({ color: new THREE.Color(2.3, 1.75, 1.15) }),
+      // baked light: warm washes on the walls and pools on the floor, added on top
+      wash: new THREE.MeshBasicMaterial({ map: glow, color: new THREE.Color(0.55, 0.38, 0.2), transparent: true, blending: THREE.AdditiveBlending, depthWrite: false }),
+      pool: new THREE.MeshBasicMaterial({ map: glow, color: new THREE.Color(0.26, 0.18, 0.1), transparent: true, blending: THREE.AdditiveBlending, depthWrite: false }),
+      leafGreen: new THREE.MeshStandardMaterial({ color: "#2d4029", roughness: 0.7, side: THREE.DoubleSide }),
+      pot: new THREE.MeshStandardMaterial({ color: "#2a2826", roughness: 0.85 }),
+    };
+  }, []);
+}
+
+/** One framed print, lit from above. */
+function Print({ slug, pos, rotY }: { slug: string; pos: [number, number, number]; rotY: number }) {
+  const t = useTexture(artUrl(slug));
+  useMemo(() => prepArt(t), [t]);
+  const { w, h } = fit(PRINT_ASPECT[slug] ?? 0.8, 0.95, 1.2);
+  return (
+    <mesh position={pos} rotation={[0, rotY, 0]}>
+      <planeGeometry args={[w, h]} />
+      <meshStandardMaterial map={t} roughness={0.85} envMapIntensity={0.1} />
+    </mesh>
+  );
+}
 
 function Corridor({ mats }: { mats: Mats }) {
   const { x0, x1, z, w, h, y } = CORRIDOR;
   const zL = z + w / 2; // the two long walls
   const zR = z - w / 2;
+  const c = useCorridorMats();
   const rooms = useMemo(() => {
     const list: { x: number; side: 1 | -1; room: string; name: string; status: string }[] = [];
     let n = 0;
@@ -292,9 +579,28 @@ function Corridor({ mats }: { mats: Mats }) {
   const plates = useMemo(() => rooms.map((r) => plateTexture(r.room, r.name, r.status)), [rooms]);
   const sign = useMemo(signTexture, []);
 
+  /** The gaps between doors: alternately a framed print or a bronze light fin. */
+  const gaps = useMemo(() => {
+    const out: { x: number; side: 1 | -1; kind: "print" | "fin"; slug?: string }[] = [];
+    let k = 0;
+    for (const side of [1, -1] as const)
+      for (let i = 0; i < ROOM_XS.length - 1; i++) {
+        const x = ROOM_XS[i + 1] + 2.5;
+        const print = (i + (side > 0 ? 0 : 1)) % 2 === 0;
+        out.push({ x, side, kind: print && k < PRINTS.length ? "print" : "fin", slug: print && k < PRINTS.length ? PRINTS[k++] : undefined });
+      }
+    return out;
+  }, []);
+
   const geo = useMemo(() => {
     const L = x1 - x0;
     const cx = (x0 + x1) / 2;
+    // local → world for something on a long wall, facing into the corridor
+    const onWall = (x: number, side: 1 | -1) => {
+      const m = new THREE.Matrix4().makeTranslation(x, y, side > 0 ? zL : zR);
+      if (side > 0) m.multiply(new THREE.Matrix4().makeRotationY(Math.PI));
+      return m;
+    };
     const shell = merge([
       // walls (the end at x1 has the lift opening; the end at x0 the server-room passage)
       new THREE.PlaneGeometry(L, h).rotateY(Math.PI).translate(cx, y + h / 2, zL),
@@ -308,95 +614,219 @@ function Corridor({ mats }: { mats: Mats }) {
       new THREE.PlaneGeometry(w / 2 - PASSAGE.width / 2, h).rotateY(Math.PI / 2).translate(x0, y + h / 2, z + (w / 4 + PASSAGE.width / 4)),
       new THREE.PlaneGeometry(PASSAGE.width, h - PASSAGE.height).rotateY(Math.PI / 2).translate(x0, y + (PASSAGE.height + h) / 2, z),
     ]);
+    // plaster UVs in metres, so the texture keeps its scale on every wall
+    {
+      const pos = shell.attributes.position as THREE.BufferAttribute;
+      const nor = shell.attributes.normal as THREE.BufferAttribute;
+      const uv = shell.attributes.uv as THREE.BufferAttribute;
+      for (let i = 0; i < pos.count; i++) {
+        const along = Math.abs(nor.getZ(i)) > 0.5 ? pos.getX(i) : pos.getZ(i);
+        uv.setXY(i, along / 4, (pos.getY(i) - y) / h);
+      }
+    }
     const floor = new THREE.PlaneGeometry(L, w).rotateX(-Math.PI / 2).translate(cx, y + 0.005, z);
+    const runner = new THREE.PlaneGeometry(L - 1.2, 1.5).rotateX(-Math.PI / 2).translate(cx - 0.4, y + 0.009, z);
+    (runner.attributes.uv as THREE.BufferAttribute).array.forEach((_, i, a) => i % 2 === 0 && ((a as Float32Array)[i] *= (L - 1.2) / 1.6));
+    // a dark void above the timber slats
     const ceiling = new THREE.PlaneGeometry(L, w).rotateX(Math.PI / 2).translate(cx, y + h, z);
+    // timber slats along the corridor, with two recessed light slots between them
+    const slats: B6[] = [];
+    const slotZ = [z - 0.62, z + 0.62];
+    for (let zz = zR + 0.05; zz < zL - 0.03; zz += 0.085) {
+      if (slotZ.some((s) => Math.abs(zz - s) < 0.09)) continue;
+      slats.push([x0, x1, y + h - 0.09, y + h - 0.015, zz - 0.022, zz + 0.022]);
+    }
+    const slots = boxes(slotZ.map((s) => [x0 + 0.3, x1 - 0.3, y + h - 0.035, y + h - 0.025, s - 0.035, s + 0.035] as B6));
+    // skirting: a dark plinth with a shadow gap above it
     const skirting = boxes([
-      [x0, x1, y, y + 0.1, zL - 0.015, zL],
-      [x0, x1, y, y + 0.1, zR, zR + 0.015],
+      [x0, x1, y, y + 0.08, zL - 0.012, zL],
+      [x0, x1, y, y + 0.08, zR, zR + 0.012],
     ]);
-    // cove LEDs along both top edges, and a lit line at the foot of each wall
-    const led = boxes([
-      [x0, x1, y + h - 0.04, y + h - 0.02, zL - 0.05, zL - 0.03],
-      [x0, x1, y + h - 0.04, y + h - 0.02, zR + 0.03, zR + 0.05],
-      [x0, x1, y + 0.1, y + 0.115, zL - 0.02, zL - 0.008],
-      [x0, x1, y + 0.1, y + 0.115, zR + 0.008, zR + 0.02],
+    const gap = boxes([
+      [x0, x1, y + 0.08, y + 0.095, zL - 0.004, zL],
+      [x0, x1, y + 0.08, y + 0.095, zR, zR + 0.004],
     ]);
-    // ceiling light panels, and their pools on the polished floor
-    const panelXs: number[] = [];
-    for (let x = x1 - 2; x > x0 + 1; x -= 3.2) panelXs.push(x);
-    const panels = merge(panelXs.map((x) => new THREE.PlaneGeometry(1.5, 0.5).rotateX(Math.PI / 2).translate(x, y + h - 0.01, z)));
-    const pools = merge(panelXs.map((x) => new THREE.PlaneGeometry(3.2, 3.2).rotateX(-Math.PI / 2).translate(x, y + 0.012, z)));
 
-    // the room doors: frame, veneer leaf, frosted vision strip, pull, kick plate
+    // the room doors: black frame with a deep reveal, walnut leaf, frosted vision strip,
+    // bronze bar pull, kick plate, and a lit number above
     const frame: THREE.BufferGeometry[] = [];
     const leaf: THREE.BufferGeometry[] = [];
     const frost: THREE.BufferGeometry[] = [];
-    const metal: THREE.BufferGeometry[] = [];
+    const bronze: THREE.BufferGeometry[] = [];
     const light: THREE.BufferGeometry[] = [];
     const dw = 1.1;
     const dh = 2.35;
     rooms.forEach((r) => {
-      // local: door in the plane z = 0 facing +z, floor at y = 0
-      const m = new THREE.Matrix4().makeTranslation(r.x, y, r.side > 0 ? zL : zR);
-      if (r.side > 0) m.multiply(new THREE.Matrix4().makeRotationY(Math.PI));
+      const m = onWall(r.x, r.side);
       frame.push(
         boxes(
           [
-            [-dw / 2 - 0.07, -dw / 2, 0, dh + 0.07, -0.02, 0.05],
-            [dw / 2, dw / 2 + 0.07, 0, dh + 0.07, -0.02, 0.05],
-            [-dw / 2 - 0.07, dw / 2 + 0.07, dh, dh + 0.07, -0.02, 0.05],
+            [-dw / 2 - 0.06, -dw / 2, 0, dh + 0.06, -0.02, 0.045],
+            [dw / 2, dw / 2 + 0.06, 0, dh + 0.06, -0.02, 0.045],
+            [-dw / 2 - 0.06, dw / 2 + 0.06, dh, dh + 0.06, -0.02, 0.045],
+            // a slim black transom band above, carrying the number
+            [-dw / 2 - 0.06, dw / 2 + 0.06, dh + 0.06, dh + 0.3, -0.01, 0.012],
           ],
           m,
         ),
       );
-      leaf.push(boxes([[-dw / 2, dw / 2, 0, dh, -0.01, 0.025]], m));
-      frost.push(boxes([[dw / 2 - 0.3, dw / 2 - 0.16, 0.95, dh - 0.25, 0.025, 0.03]], m));
-      metal.push(
+      leaf.push(boxes([[-dw / 2, dw / 2, 0.01, dh, -0.012, 0.022]], m));
+      frost.push(boxes([[dw / 2 - 0.26, dw / 2 - 0.14, 0.7, dh - 0.2, 0.022, 0.026]], m));
+      bronze.push(
         boxes(
           [
-            [-dw / 2 + 0.1, -dw / 2 + 0.13, 0.75, 1.35, 0.06, 0.08], // pull
-            [-dw / 2 + 0.1, -dw / 2 + 0.13, 0.78, 0.8, 0.025, 0.06],
-            [-dw / 2 + 0.1, -dw / 2 + 0.13, 1.3, 1.32, 0.025, 0.06],
-            [-dw / 2, dw / 2, 0, 0.22, 0.025, 0.03], // kick plate
+            [-dw / 2 + 0.09, -dw / 2 + 0.115, 0.55, 1.6, 0.065, 0.085], // tall bar pull
+            [-dw / 2 + 0.09, -dw / 2 + 0.115, 0.6, 0.62, 0.022, 0.07],
+            [-dw / 2 + 0.09, -dw / 2 + 0.115, 1.53, 1.55, 0.022, 0.07],
+            [-dw / 2, dw / 2, 0.01, 0.18, 0.022, 0.027], // kick plate
           ],
           m,
         ),
       );
-      // status light over the door
-      light.push(boxes([[-0.12, 0.12, dh + 0.14, dh + 0.17, 0, 0.03]], m));
+      // status line in the transom
+      light.push(boxes([[dw / 2 - 0.22, dw / 2 - 0.04, dh + 0.17, dh + 0.19, 0.012, 0.02]], m));
     });
-    return { shell, floor, ceiling, skirting, led, panels, pools, frame: merge(frame), leaf: merge(leaf), frost: merge(frost), metal: merge(metal), light: merge(light) };
-  }, [rooms, x0, x1, z, w, h, y, zL, zR]);
+
+    // between the doors: framed prints with a bronze picture light, or a vertical light fin
+    const frames: THREE.BufferGeometry[] = [];
+    const washes: THREE.BufferGeometry[] = [];
+    const pools: THREE.BufferGeometry[] = [];
+    gaps.forEach((g) => {
+      const m = onWall(g.x, g.side);
+      if (g.kind === "print") {
+        const { w: pw, h: ph } = fit(PRINT_ASPECT[g.slug!] ?? 0.8, 0.95, 1.2);
+        const cy = 1.55;
+        const f = 0.035;
+        frames.push(
+          boxes(
+            [
+              [-pw / 2 - f, pw / 2 + f, cy + ph / 2, cy + ph / 2 + f, 0, 0.035],
+              [-pw / 2 - f, pw / 2 + f, cy - ph / 2 - f, cy - ph / 2, 0, 0.035],
+              [-pw / 2 - f, -pw / 2, cy - ph / 2, cy + ph / 2, 0, 0.035],
+              [pw / 2, pw / 2 + f, cy - ph / 2, cy + ph / 2, 0, 0.035],
+              [-pw / 2, pw / 2, cy - ph / 2, cy + ph / 2, 0, 0.006], // backing
+            ],
+            m,
+          ),
+        );
+        bronze.push(
+          boxes(
+            [
+              [-pw * 0.38, pw * 0.38, cy + ph / 2 + 0.16, cy + ph / 2 + 0.2, 0.09, 0.14], // picture light
+              [-0.012, 0.012, cy + ph / 2 + 0.17, cy + ph / 2 + 0.19, 0, 0.1],
+            ],
+            m,
+          ),
+        );
+        light.push(boxes([[-pw * 0.36, pw * 0.36, cy + ph / 2 + 0.155, cy + ph / 2 + 0.162, 0.095, 0.135]], m));
+        washes.push(new THREE.PlaneGeometry(pw + 0.9, ph + 0.7).translate(0, cy + 0.2, 0.003).applyMatrix4(m));
+      } else {
+        // a slim bronze fin with a glowing slit, washing the wall up and down
+        bronze.push(boxes([[-0.035, 0.035, 1.25, 2.15, 0, 0.07]], m));
+        light.push(boxes([[-0.008, 0.008, 1.27, 2.13, 0.07, 0.074]], m));
+        washes.push(new THREE.PlaneGeometry(0.9, 2.8).translate(0, 1.7, 0.003).applyMatrix4(m));
+      }
+      pools.push(new THREE.PlaneGeometry(1.5, 0.9).rotateX(-Math.PI / 2).translate(g.x, y + 0.011, g.side > 0 ? zL - 0.5 : zR + 0.5));
+    });
+    // pools under the light slots, every few metres, on floor and runner
+    for (let x = x1 - 1.5; x > x0 + 1; x -= 2.6) pools.push(new THREE.PlaneGeometry(2.6, 2.2).rotateX(-Math.PI / 2).translate(x, y + 0.012, z));
+
+    // a bench and a planter by the lift
+    const bench = boxes([
+      [14.6, 16.2, y + 0.42, y + 0.47, zR + 0.06, zR + 0.48],
+    ]);
+    const benchLegs = boxes([
+      [14.7, 14.74, y, y + 0.42, zR + 0.1, zR + 0.44],
+      [16.06, 16.1, y, y + 0.42, zR + 0.1, zR + 0.44],
+    ]);
+    const pot = new THREE.CylinderGeometry(0.24, 0.19, 0.62, 28).translate(15.9, y + 0.31, zL - 0.32);
+    const leaves: THREE.BufferGeometry[] = [];
+    const r = rng(41);
+    for (let i = 0; i < 26; i++) {
+      const a = (i / 26) * Math.PI * 2 + r() * 0.4;
+      const tilt = 0.35 + r() * 0.6;
+      const len = 0.55 + r() * 0.5;
+      const lf = new THREE.PlaneGeometry(0.09, len, 1, 3);
+      // a gentle curve
+      const lp = lf.attributes.position as THREE.BufferAttribute;
+      for (let k = 0; k < lp.count; k++) {
+        const v = (lp.getY(k) + len / 2) / len;
+        lp.setZ(k, -v * v * 0.18);
+        lp.setX(k, lp.getX(k) * (1 - v * 0.7));
+      }
+      lf.translate(0, len / 2, 0).rotateX(-tilt).rotateY(a).translate(15.9, y + 0.6, zL - 0.32);
+      leaves.push(lf);
+    }
+
+    return {
+      shell,
+      floor,
+      runner,
+      ceiling,
+      slats: boxes(slats),
+      slots,
+      skirting,
+      gap,
+      frame: merge([...frame, ...frames]),
+      leaf: merge(leaf),
+      frost: merge(frost),
+      bronze: merge(bronze),
+      light: merge(light),
+      washes: merge(washes),
+      pools: merge(pools),
+      bench,
+      benchLegs,
+      pot,
+      leaves: merge(leaves),
+    };
+  }, [rooms, gaps, x0, x1, z, w, h, y, zL, zR]);
 
   return (
     <group>
-      <mesh geometry={geo.shell} material={mats.wall} />
-      <mesh geometry={geo.floor} material={mats.floor} />
-      <mesh geometry={geo.ceiling} material={mats.ceiling} />
-      <mesh geometry={geo.skirting} material={mats.skirting} />
-      <mesh geometry={geo.led} material={mats.led} />
-      <mesh geometry={geo.panels} material={mats.panel} />
-      <mesh geometry={geo.pools} material={mats.pool} />
-      <mesh geometry={geo.frame} material={mats.darkSteel} />
-      <mesh geometry={geo.leaf} material={mats.veneer} />
+      <mesh geometry={geo.shell} material={c.wall} />
+      <mesh geometry={geo.floor} material={c.floor} />
+      <mesh geometry={geo.runner} material={c.rug} />
+      <mesh geometry={geo.ceiling} material={c.void} />
+      <mesh geometry={geo.slats} material={c.slat} />
+      <mesh geometry={geo.slots} material={c.slot} />
+      <mesh geometry={geo.skirting} material={c.black} />
+      <mesh geometry={geo.gap} material={c.gap} />
+      <mesh geometry={geo.frame} material={c.black} />
+      <mesh geometry={geo.leaf} material={c.leaf} />
       <mesh geometry={geo.frost} material={mats.frost} />
-      <mesh geometry={geo.metal} material={mats.steel} />
+      <mesh geometry={geo.bronze} material={c.bronze} />
       <mesh geometry={geo.light} material={mats.led} />
+      <mesh geometry={geo.washes} material={c.wash} renderOrder={1} />
+      <mesh geometry={geo.pools} material={c.pool} renderOrder={1} />
+      <mesh geometry={geo.bench} material={c.leaf} />
+      <mesh geometry={geo.benchLegs} material={c.black} />
+      <mesh geometry={geo.pot} material={c.pot} />
+      <mesh geometry={geo.leaves} material={c.leafGreen} />
+      {/* the prints (each its own image) */}
+      <Suspense fallback={null}>
+        <Warm light>
+        {gaps
+          .filter((g) => g.kind === "print")
+          .map((g) => (
+            <Print key={g.slug} slug={g.slug!} pos={[g.x, y + 1.55, g.side > 0 ? zL - 0.03 : zR + 0.03]} rotY={g.side > 0 ? Math.PI : 0} />
+          ))}
+        </Warm>
+      </Suspense>
       {/* a name plate beside each door */}
       {rooms.map((r, i) => (
         <mesh key={r.room} position={[r.x + 0.95, y + 1.5, r.side > 0 ? zL - 0.012 : zR + 0.012]} rotation={[0, r.side > 0 ? Math.PI : 0, 0]}>
           <planeGeometry args={[0.36, 0.225]} />
-          <meshStandardMaterial map={plates[i]} emissiveMap={plates[i]} emissive="#ffffff" emissiveIntensity={0.35} roughness={0.4} />
+          <meshStandardMaterial map={plates[i]} emissiveMap={plates[i]} emissive="#ffffff" emissiveIntensity={0.55} roughness={0.4} envMapIntensity={0.1} />
         </mesh>
       ))}
       {/* a hanging sign before the end */}
       <group position={[x0 + 5, y + h - 0.45, z]}>
-        <mesh position={[0, 0.27, 0]} material={mats.darkSteel}>
+        <mesh position={[0, 0.27, 0]} material={c.black}>
           <boxGeometry args={[0.02, 0.36, 0.02]} />
         </mesh>
         <mesh rotation={[0, Math.PI / 2, 0]} position={[0.012, 0, 0]}>
           <planeGeometry args={[1.6, 0.4]} />
-          <meshStandardMaterial map={sign} emissiveMap={sign} emissive="#ffffff" emissiveIntensity={0.7} roughness={0.4} />
+          <meshStandardMaterial map={sign} emissiveMap={sign} emissive="#ffffff" emissiveIntensity={0.9} roughness={0.4} envMapIntensity={0.1} />
         </mesh>
       </group>
       {/* the server-room door at the end (its doors are opened from the server-room side) */}

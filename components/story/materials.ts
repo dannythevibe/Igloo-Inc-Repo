@@ -222,24 +222,50 @@ export function rackMaterial() {
       float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
       void main() {
         float seed = floor(vW.x * 2.0) * 7.0 + floor(vW.z * 1.3) * 3.0;
+        vec2 p = vUv;
+
+        // ── the equipment behind the door: 1U units, vents, LEDs
         float units = 22.0;
-        float u = floor(vUv.y * units);
-        vec2 cell = vec2(fract(vUv.x), fract(vUv.y * units));
+        float u = floor(p.y * units);
+        vec2 cell = vec2(fract(p.x), fract(p.y * units));
         float kind = hash(vec2(u, seed));
-        vec3 col = vec3(0.075, 0.085, 0.1) + kind * 0.035;
-        // unit separators
-        col *= smoothstep(0.0, 0.06, cell.y) * smoothstep(1.0, 0.94, cell.y) * 0.6 + 0.4;
-        // vents
-        if (kind > 0.35) col += step(0.5, fract(vUv.x * 60.0)) * step(0.3, cell.y) * step(cell.y, 0.7) * step(0.35, vUv.x) * 0.012;
-        // LEDs
-        vec2 lp = vec2(fract(vUv.x * 14.0), cell.y);
-        float ledCol = floor(vUv.x * 14.0);
+        vec3 inner = vec3(0.07, 0.08, 0.095) + kind * 0.04;
+        inner *= smoothstep(0.0, 0.06, cell.y) * smoothstep(1.0, 0.94, cell.y) * 0.6 + 0.4;
+        if (kind > 0.35) inner += step(0.5, fract(p.x * 60.0)) * step(0.3, cell.y) * step(cell.y, 0.7) * step(0.35, p.x) * 0.02;
+        vec2 lp = vec2(fract(p.x * 14.0), cell.y);
+        float ledCol = floor(p.x * 14.0);
         float on = step(0.6, hash(vec2(ledCol, u + seed)));
         float blink = step(0.5, fract(uTime * (0.4 + hash(vec2(u, ledCol + seed)) * 3.0) + hash(vec2(seed, u))));
-        float ledDot = smoothstep(0.22, 0.05, length(lp - vec2(0.5, 0.5)));
+        float ledDot = smoothstep(0.26, 0.04, length(lp - vec2(0.5, 0.5)));
         float pick = hash(vec2(ledCol * 3.0, u));
-        vec3 led = pick < 0.6 ? vec3(0.25, 0.6, 1.0) : pick < 0.85 ? vec3(0.3, 1.0, 0.5) : vec3(1.0, 0.6, 0.15);
-        col += led * ledDot * on * blink * 3.0 * step(vUv.x, 0.3);
+        vec3 ledC = pick < 0.6 ? vec3(0.25, 0.6, 1.0) : pick < 0.85 ? vec3(0.3, 1.0, 0.5) : vec3(1.0, 0.6, 0.15);
+        vec3 led = ledC * ledDot * on * blink * 3.2 * step(p.x, 0.32) * step(0.08, p.x);
+
+        // ── the perforated steel door over it (hex holes ~11 mm), averaged out at a distance
+        vec2 g = vec2(p.x * 0.66, p.y * 2.24) / 0.011;
+        vec2 rr = vec2(1.0, 1.7320508);
+        vec2 hh = rr * 0.5;
+        vec2 ga = mod(g, rr) - hh;
+        vec2 gb = mod(g - hh, rr) - hh;
+        float d = length(dot(ga, ga) < dot(gb, gb) ? ga : gb);
+        float aa = fwidth(d);
+        float hole = 1.0 - smoothstep(0.3 - aa, 0.3 + aa, d);
+        hole = mix(hole, 0.3, clamp(fwidth(g.x) * 1.6 - 0.4, 0.0, 1.0));
+        // brushed black steel with a soft vertical sheen
+        vec3 steel = vec3(0.085, 0.09, 0.1) + vec3(0.05, 0.055, 0.06) * smoothstep(0.15, 0.85, p.y) * smoothstep(1.0, 0.7, p.y);
+        vec3 col = mix(steel, inner * 1.4, hole) + led * mix(0.55, 1.0, hole);
+
+        // the door frame, a handle, a label and a status light bar
+        float fr = step(p.x, 0.04) + step(0.96, p.x) + step(p.y, 0.018) + step(0.982, p.y);
+        if (fr > 0.0) col = vec3(0.06, 0.065, 0.075) + 0.04 * step(0.5, fract(p.y * 2.0));
+        float handle = step(0.86, p.x) * step(p.x, 0.9) * step(0.42, p.y) * step(p.y, 0.6);
+        col = mix(col, vec3(0.42, 0.45, 0.5), handle);
+        float label = step(0.12, p.x) * step(p.x, 0.5) * step(0.935, p.y) * step(p.y, 0.962);
+        float text = step(0.5, hash(floor(vec2(p.x * 60.0, seed)))) * step(0.943, p.y) * step(p.y, 0.954);
+        col = mix(col, vec3(0.78, 0.8, 0.82) - text * 0.55, label);
+        float bar = step(0.56, p.x) * step(p.x, 0.9) * step(0.942, p.y) * step(p.y, 0.952);
+        col += bar * vec3(0.2, 0.55, 1.4) * (0.75 + 0.25 * sin(uTime * 1.3 + seed));
+
         gl_FragColor = vec4(col, 1.0);
         #include <colorspace_fragment>
       }`,

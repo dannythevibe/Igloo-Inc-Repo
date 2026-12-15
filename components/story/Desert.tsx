@@ -1,4 +1,4 @@
-import { Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Children, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useFrame, useLoader, useThree } from "@react-three/fiber";
 import { Environment, useGLTF, useTexture } from "@react-three/drei";
 import { HDRLoader } from "three/examples/jsm/loaders/HDRLoader.js";
@@ -13,7 +13,7 @@ import { dustGeometry, dustMaterial } from "./materials";
 import { puffTexture, radialTexture } from "./textures";
 import { theme } from "./theme";
 import { REVEAL, withReveal, worldBox } from "./reveal";
-import { uploadsIdle, warm } from "./warm";
+import { Warm } from "./WarmGroup";
 import { intro, INTRO, introTime, ip } from "./intro";
 import { Grass } from "./Grass";
 import { OFF, Q, qCount } from "./quality";
@@ -22,6 +22,8 @@ import { Person, Stroller } from "./People";
 import { Lobby } from "./Lobby";
 import { Gallery } from "./Gallery";
 import { Upstairs } from "./Upstairs";
+import { ChristmasTree, Snow } from "./Winter";
+import { season } from "./season";
 import { ExteriorDetails } from "./Details";
 
 /**
@@ -754,6 +756,7 @@ function People() {
       <Walker path={[[4.4, 4.6]]} speed={0} phase={0} still facing={-0.1} />
       {/* people going about their day on the pavements (they load after the scene appears) */}
       <Suspense fallback={null}>
+        <Warm>
         <group position={[0, 0.16, 0]}>
           <Stroller avatar="male_adult_03" motion="m_walk_neutral_01" path={[[-42, 35.4], [42, 35.4], [42, 36.0], [-42, 36.0]]} speed={1.25} phase={0.15} />
           <Stroller avatar="female_adult_09" motion="f_walk_neutral_01" path={[[-42, 35.9], [42, 35.9], [42, 35.3], [-42, 35.3]]} speed={1.15} phase={0.62} height={1.66} />
@@ -762,6 +765,7 @@ function People() {
             <Person avatar="male_adult_14" motion="m_cell_phone_talk_01" />
           </group>
         </group>
+        </Warm>
       </Suspense>
     </ExteriorOnly>
   );
@@ -959,42 +963,21 @@ function Mountains() {
   return <mesh geometry={geo} material={mat} position={[0, -2, -560]} />;
 }
 
-/** Mounts its children only once the intro has started, so they never compete with the opening shot for bandwidth. */
-function AfterStart({ children }: { children: ReactNode }) {
-  const [go, setGo] = useState(false);
-  const group = useRef<THREE.Group>(null);
-  useFrame(() => {
-    if (!go && intro.start >= 0) setGo(true);
-    // the rooms inside stay hidden while the outlines draw, until the building has filled
-    if (group.current) group.current.visible = introTime() >= INTRO.ground;
-  });
-  return go ? <group ref={group}>{children}</group> : null;
-}
-
 /**
- * Keeps a streamed-in part hidden until its shaders have compiled in the
- * background, so it never freezes the page the first time it's drawn.
+ * Mounts its children only once the intro has played, so they never compete
+ * with it. Then one at a time, so the rooms are never all built in the same frame.
  */
-function Warm({ children }: { children: ReactNode }) {
-  const { gl, camera, scene } = useThree();
-  const group = useRef<THREE.Group>(null);
-  const [ready, setReady] = useState(false);
-  useLayoutEffect(() => {
-    const g = group.current;
-    if (!g) return;
-    let live = true;
-    // a frame later, so everything inside has built its materials
-    const id = requestAnimationFrame(() => Promise.all([warm(gl, g, camera, scene), uploadsIdle()]).then(() => live && setReady(true)));
-    return () => {
-      live = false;
-      cancelAnimationFrame(id);
-    };
-  }, [gl, camera, scene]);
-  return (
-    <group ref={group} visible={ready}>
-      {children}
-    </group>
-  );
+function AfterStart({ children }: { children: ReactNode }) {
+  const list = Children.toArray(children);
+  const [n, setN] = useState(0);
+  const next = useRef(0);
+  useFrame(() => {
+    const now = performance.now();
+    if (n >= list.length || introTime() < INTRO.done || now < next.current) return;
+    next.current = now + 450;
+    setN((k) => Math.min(list.length, k + 1));
+  });
+  return <group>{list.slice(0, n)}</group>;
 }
 
 // ── intro driver, camera tracking, frozen shadows ────────────────────────────
@@ -1027,7 +1010,8 @@ function Director() {
     REVEAL.uGroundR.value = s === Infinity ? 5000 : 2 + 900 * Math.pow(ip(INTRO.ground, INTRO.swoop + 1.6), 2.2);
     // shadows are static after the intro: only redraw them while things are moving
     // a refresh asked for while upstairs (building hidden) waits until we're back down
-    if (viewer.shadowDirty && !viewer.upstairs) {
+    // and never during the intro itself (one redraw once it ends), so it plays smoothly
+    if (viewer.shadowDirty && !viewer.upstairs && (s >= INTRO.done || s < 0)) {
       gl.shadowMap.needsUpdate = true;
       viewer.shadowDirty = false;
     }
@@ -1052,23 +1036,27 @@ export function Desert({ visible }: { visible: boolean }) {
         {!OFF.has("air") && <Air />}
         {!OFF.has("plexus") && <Plexus />}
         <Director />
+        {/* the holidays: snow falling around you outside (season.ts) */}
+        {season.available && <Snow />}
       </Suspense>
       {/* …everything else streams in behind the intro, each part on its own */}
+      {/* streamed in after the intro, in the order you reach them */}
       <AfterStart>
         <Suspense fallback={null}>
-          {!OFF.has("vegetation") && <Warm><Vegetation /></Warm>}
+          {!OFF.has("lobby") && <Warm><Lobby /></Warm>}
         </Suspense>
         <Suspense fallback={null}>
           {!OFF.has("people") && <Warm><People /></Warm>}
         </Suspense>
         <Suspense fallback={null}>
-          {!OFF.has("lobby") && <Warm><Lobby /></Warm>}
+          {!OFF.has("vegetation") && <Warm><Vegetation /></Warm>}
         </Suspense>
         <Suspense fallback={null}>
           {!OFF.has("gallery") && <Warm><Gallery /></Warm>}
         </Suspense>
         {/* the lift on the right and the corridor of project rooms upstairs */}
         {!OFF.has("upstairs") && <Warm><Upstairs /></Warm>}
+        {season.available && <Warm><ChristmasTree /></Warm>}
       </AfterStart>
     </group>
   );

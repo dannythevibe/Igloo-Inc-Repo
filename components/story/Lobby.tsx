@@ -1,10 +1,11 @@
 import { Suspense, useLayoutEffect, useMemo, useRef } from "react";
 import { useFrame } from "@react-three/fiber";
-import { Clone, RoundedBox, useGLTF } from "@react-three/drei";
+import { Clone, RoundedBox, useGLTF, useTexture } from "@react-three/drei";
+import { Warm } from "./WarmGroup";
 import * as THREE from "three";
 import { LIFT, PLAN } from "./timeline";
 import { viewer } from "./store";
-import { marbleTexture, radialTexture } from "./textures";
+import { radialTexture } from "./textures";
 import { DirectoryBoard, goTo } from "./Reception";
 import { FloorMaterial } from "./FloorMaterial";
 import { Person } from "./People";
@@ -120,17 +121,19 @@ function Sofa({ position, rotation = 0, color = "#cbc4b8" }: { position: [number
 }
 
 export function Lobby() {
-  const floorTex = useMemo(() => {
-    const t = marbleTexture("#e6e1d8", "rgba(110,104,96,0.3)", 5);
-    t.repeat.set(9, 3.5);
-    return t;
-  }, []);
-  const stoneTex = useMemo(() => {
-    const t = marbleTexture("#cdc4b5", "rgba(90,80,70,0.35)", 8);
-    t.repeat.set(0.6, 1.4);
-    return t;
-  }, []);
-  const topTex = useMemo(() => marbleTexture("#ece8e1", "rgba(120,112,104,0.35)", 12), []);
+  // the marble is pre-baked (see marbleTexture in textures.ts): painting it in code on
+  // arrival cost seconds of main-thread time right as the lobby came in
+  const marble = useTexture({ floor: "/assets/lobby/marble-floor.jpg", stone: "/assets/lobby/marble-stone.jpg", top: "/assets/lobby/marble-top.jpg" });
+  const { floorTex, stoneTex, topTex } = useMemo(() => {
+    const prep = (t: THREE.Texture, rx: number, ry: number) => {
+      t.colorSpace = THREE.SRGBColorSpace;
+      t.anisotropy = 8;
+      t.wrapS = t.wrapT = THREE.RepeatWrapping;
+      t.repeat.set(rx, ry);
+      return t;
+    };
+    return { floorTex: prep(marble.floor, 9, 3.5), stoneTex: prep(marble.stone, 0.6, 1.4), topTex: prep(marble.top, 1, 1) };
+  }, [marble]);
 
   const m = useMemo(
     () => ({
@@ -304,6 +307,7 @@ export function Lobby() {
       {/* the directory board beside the desk: the visitor chooses where to go on it */}
       <DirectoryBoard onChoose={goTo} />
       <Suspense fallback={null}>
+        <Warm>
         <group position={[1.3, 0, DESK.z - 1.0]}>
           <Person avatar="female_adult_15" motion="f_idle_neutral_01" height={1.68} badge={{ name: "Amara", role: "Reception" }} />
         </group>
@@ -314,6 +318,7 @@ export function Lobby() {
         <group position={[10.5, 0, -1.8]} rotation={[0, -2.2, 0]}>
           <Person avatar="male_adult_08" motion="m_cell_phone_talk_01" />
         </group>
+        </Warm>
       </Suspense>
       <Plant x={-11.4} z={L.z0 + 1.2} />
       <Plant x={11.4} z={L.z0 + 1.2} />
