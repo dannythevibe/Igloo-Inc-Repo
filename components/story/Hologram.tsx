@@ -16,7 +16,7 @@ import { DAIS } from "./Command";
 
 const PZ = SERVER.presenterZ;
 /** How far the hologram has materialised (0 → 1), set by the presenter video each frame. */
-export const holo = { reveal: 0 };
+export const holo = { reveal: 0, /** when it began filling in (clock seconds), or -1 */ start: -1 };
 const BOLTS = 7;
 const LEVELS = 4; // 2^4 + 1 = 17 points per bolt
 const PTS = (1 << LEVELS) + 1;

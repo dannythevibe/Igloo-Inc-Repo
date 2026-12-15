@@ -345,12 +345,12 @@ export function Footer() {
         <div className="grid gap-12 desktop-sm:grid-cols-[1.2fr_1fr]">
           <div>
             <h2 className="font-instrument-serif text-[52px] leading-[0.98] tracking-[-1px] ipad:text-[84px]">
-              Let's build
+              Made in the lab.
               <br />
-              something real.
+              Built for everyone.
             </h2>
             <p className="mt-5 max-w-[460px] font-tight text-[16px] leading-relaxed text-white/65">
-              Get a note when something new ships from the lab, or bring us the thing you need built.
+              We build in the open, for the public. Get a note when something new leaves the lab.
             </p>
             <div className="mt-7">
               <Newsletter />
@@ -361,7 +361,7 @@ export function Footer() {
               rel="noopener noreferrer"
               className="mt-5 inline-flex items-center gap-2 font-lato text-[14px] font-bold text-white/85 hover:text-white"
             >
-              Work with {studio.name} ↗
+              From {studio.name} ↗
             </a>
           </div>
 

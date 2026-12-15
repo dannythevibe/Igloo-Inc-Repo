@@ -25,6 +25,8 @@ import { holo, HoloLightning } from "./Hologram";
 const RACK = { w: 0.7, h: 2.3, d: 0.75, step: 0.74 };
 const ROW_X = 1.55;
 const PZ = SERVER.presenterZ;
+/** How long the hologram takes to fill itself in (seconds). */
+const HOLO_IN = 2.4;
 
 type Slot = { pos: THREE.Vector3; rotY: number };
 
@@ -461,8 +463,14 @@ function PresenterVideo({ src, track, visible }: { src: string; track: string; v
   // the coin rests in his left palm: follow the tracked frame the video is showing
   useFrame(({ clock }) => {
     mat.uniforms.uTime.value = clock.elapsedTime;
-    // he appears only once the visitor reaches the end of the aisle, as they step into the cavern
-    holo.reveal = smoothstep(GATE - 0.6, GATE - 0.2, story.t);
+    // he appears once the visitor reaches the end of the aisle: on arrival the hologram fills
+    // itself in from the floor up over a couple of seconds (on a clock, not the scroll), and it
+    // plays again if they walk back down the aisle and return
+    const now = clock.elapsedTime;
+    if (story.t > GATE - 0.6) {
+      if (holo.start < 0) holo.start = now;
+    } else if (story.t < GATE - 1.0) holo.start = -1;
+    holo.reveal = holo.start < 0 ? 0 : Math.min(1, (now - holo.start) / HOLO_IN);
     mat.uniforms.uReveal.value = holo.reveal;
     if (!data || !visible) return;
     const f = Math.floor(video.currentTime * data.fps) % data.frames;

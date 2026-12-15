@@ -121,14 +121,21 @@ const BUILDING: Box[] = [
 ];
 
 /**
- * All box outlines in one draw call. Each edge traces itself from one end to
- * the other, rippling out from the lobby and climbing as it goes, in thick
- * screen-space lines (plain GL lines are 1px and vanish from the drone's height).
+ * All box outlines in one draw call, drawn like a live drafting pass: each edge
+ * traces itself from its lower end, rippling out from the lobby and climbing as
+ * it goes, with a hot tip that runs along it (and swells the line while it
+ * moves). As it lands it overshoots its corners, like construction lines, and
+ * pulls back; a node flashes at each corner it reaches. Edges further from the
+ * camera fade back, so the drawing reads as form rather than a tangle. Thick
+ * screen-space lines: plain GL lines are 1px and vanish from the drone's height.
  */
+const DRAW_SPAN = 0.14; // how much of the sequence one edge takes to draw
 function useOutlines(boxes: { c: THREE.Vector3; geo: THREE.BufferGeometry }[]) {
   return useMemo(() => {
     const pos: number[] = [];
     const order: number[] = [];
+    const nodes: number[] = [];
+    const nodeOrder: number[] = [];
     boxes.forEach((b, i) => {
       const e = new THREE.EdgesGeometry(b.geo, 20);
       const p = e.attributes.position as THREE.BufferAttribute;
@@ -141,47 +148,135 @@ function useOutlines(boxes: { c: THREE.Vector3; geo: THREE.BufferGeometry }[]) {
         const my = Math.min(p.getY(k), p.getY(k + 1));
         const mz = (p.getZ(k) + p.getZ(k + 1)) / 2;
         const d = Math.hypot(mx + 14, mz + 6) / 112;
-        order.push(Math.min(1, d) * 0.56 + Math.min(1, my / 18) * 0.22 + jitter);
+        const o = Math.min(1, d) * 0.56 + Math.min(1, my / 18) * 0.22 + jitter;
+        order.push(o);
         for (const j of [s0, s1]) pos.push(p.getX(j), p.getY(j), p.getZ(j));
+        // nodes: where the edge starts, and where it lands
+        nodes.push(p.getX(s0), p.getY(s0), p.getZ(s0), p.getX(s1), p.getY(s1), p.getZ(s1));
+        nodeOrder.push(o, o + DRAW_SPAN);
       }
     });
     const g = new LineSegmentsGeometry();
     g.setPositions(pos);
     g.setAttribute("aOrder", new THREE.InstancedBufferAttribute(new Float32Array(order), 1));
     const mat = new LineMaterial({ color: "#26292e", linewidth: 1.7, transparent: true, depthWrite: false, worldUnits: false });
+    mat.toneMapped = false; // the hot tips are brighter than white, so they bloom
     const uDraw = { value: 0 };
     const uOpacity = { value: 0 };
+    // the building's depth from the camera, so its far side can fade back
+    const uFocus = { value: 100 };
+    // electric blue-white: reads against the pale day sky and the ink of night
+    const uHot = { value: new THREE.Color(1.1, 2.0, 3.6) };
     mat.onBeforeCompile = (sh) => {
       sh.uniforms.uDraw = uDraw;
       sh.uniforms.uOpacity = uOpacity;
+      sh.uniforms.uFocus = uFocus;
+      sh.uniforms.uHot = uHot;
       sh.vertexShader = sh.vertexShader
-        .replace("void main() {", "attribute float aOrder;\nuniform float uDraw;\nvarying float vGrow;\nvarying float vHead;\nvoid main() {")
         .replace(
-          "vec4 end = modelViewMatrix * vec4( instanceEnd, 1.0 );",
-          `float grow = clamp((uDraw - aOrder) / 0.14, 0.0, 1.0);
-          vGrow = grow;
-          vHead = 1.0 - smoothstep(0.6, 1.0, grow);
-          vec4 end = modelViewMatrix * vec4( mix(instanceStart, instanceEnd, max(grow, 0.0001)), 1.0 );`,
-        );
+          "void main() {",
+          "attribute float aOrder;\nuniform float uDraw;\nuniform float uFocus;\nvarying float vGrow;\nvarying float vTip;\nvarying float vGlow;\nvarying float vAlong;\nvarying float vFar;\nvoid main() {",
+        )
+        .replace(
+          /vec4 start = modelViewMatrix \* vec4\( instanceStart, 1\.0 \);\s*vec4 end = modelViewMatrix \* vec4\( instanceEnd, 1\.0 \);/,
+          `float t = (uDraw - aOrder) / ${DRAW_SPAN.toFixed(3)};
+          float grow = clamp(t, 0.0, 1.0);
+          vGrow = t;
+          // the tip burns while the edge is drawing and cools just after it lands
+          vTip = 1.0 - smoothstep(1.0, 1.35, t);
+          // the whole edge glows a moment after landing, then settles
+          vGlow = smoothstep(0.0, 0.3, t) * (1.0 - smoothstep(1.0, 2.4, t));
+          vAlong = clamp(position.y, 0.0, 1.0);
+          // construction lines: overshoot both corners as it lands, then pull back
+          vec3 edgeDir = normalize(instanceEnd - instanceStart);
+          float over = 0.9 * smoothstep(0.75, 1.0, t) * (1.0 - smoothstep(1.0, 1.7, t));
+          vec3 a = instanceStart - edgeDir * over;
+          vec3 b = mix(instanceStart, instanceEnd, max(grow, 0.0001)) + edgeDir * over;
+          vec4 start = modelViewMatrix * vec4( a, 1.0 );
+          vec4 end = modelViewMatrix * vec4( b, 1.0 );
+          vFar = smoothstep(uFocus - 8.0, uFocus + 22.0, -mix(start.z, end.z, 0.5));`,
+        )
+        // the line swells around a burning tip
+        .replace("offset *= linewidth;", "offset *= linewidth * (1.0 + 1.3 * vTip * smoothstep(0.7, 1.0, vAlong) * step(0.0, vGrow));");
       sh.fragmentShader = sh.fragmentShader
-        .replace("void main() {", "uniform float uOpacity;\nvarying float vGrow;\nvarying float vHead;\nvoid main() {")
-        .replace("gl_FragColor = vec4( diffuseColor.rgb, alpha );", "if (vGrow <= 0.0) discard;\ngl_FragColor = vec4( diffuseColor.rgb, alpha * uOpacity * (0.75 + 0.25 * vHead) );");
+        .replace(
+          "void main() {",
+          "uniform float uOpacity;\nuniform vec3 uHot;\nvarying float vGrow;\nvarying float vTip;\nvarying float vGlow;\nvarying float vAlong;\nvarying float vFar;\nvoid main() {",
+        )
+        .replace(
+          "gl_FragColor = vec4( diffuseColor.rgb, alpha );",
+          `if (vGrow <= 0.0) discard;
+          // the tip: a hot spark at the drawing end, with a short trail behind it
+          float tip = vTip * smoothstep(0.55, 1.0, vAlong);
+          vec3 col = mix(diffuseColor.rgb, uHot, clamp(tip * 1.1 + vGlow * 0.28, 0.0, 1.0));
+          // the far side of the building recedes
+          float a = alpha * uOpacity * mix(1.0, 0.32, vFar) * (0.8 + 0.2 * tip);
+          gl_FragColor = vec4( col, a );`,
+        );
     };
-    mat.customProgramCacheKey = () => "tos-outline";
+    mat.customProgramCacheKey = () => "tos-outline-4";
     const day = new THREE.Color("#26292e");
     const night = new THREE.Color("#eef2f6");
     const mesh = new LineSegments2(g, mat);
     mesh.frustumCulled = false;
     mesh.renderOrder = 2;
+
+    // the corner nodes: small squares that flash as an edge reaches them, then settle
+    const ng = new THREE.BufferGeometry();
+    ng.setAttribute("position", new THREE.Float32BufferAttribute(nodes, 3));
+    ng.setAttribute("aOrder", new THREE.Float32BufferAttribute(nodeOrder, 1));
+    const nodeMat = new THREE.ShaderMaterial({
+      transparent: true,
+      depthWrite: false,
+      toneMapped: false,
+      uniforms: { uDraw, uOpacity, uFocus, uHot, uColor: { value: new THREE.Color("#26292e") }, uPx: { value: 1 } },
+      vertexShader: /* glsl */ `
+        attribute float aOrder;
+        uniform float uDraw; uniform float uFocus; uniform float uPx;
+        varying float vT; varying float vFar;
+        void main() {
+          vT = (uDraw - aOrder) / ${DRAW_SPAN.toFixed(3)};
+          vec4 mv = modelViewMatrix * vec4(position, 1.0);
+          vFar = smoothstep(uFocus - 8.0, uFocus + 22.0, -mv.z);
+          gl_Position = projectionMatrix * mv;
+          // a pop as it lands, settling to a small square
+          float pop = exp(-max(vT, 0.0) * 2.2);
+          gl_PointSize = (vT > 0.0 ? 2.6 + 5.0 * pop : 0.0) * uPx * mix(1.0, 0.7, vFar);
+        }`,
+      fragmentShader: /* glsl */ `
+        uniform float uOpacity; uniform vec3 uHot; uniform vec3 uColor;
+        varying float vT; varying float vFar;
+        void main() {
+          if (vT <= 0.0) discard;
+          vec2 q = abs(gl_PointCoord - 0.5);
+          // a square node with a hairline gap, so it reads as a drafting mark
+          if (max(q.x, q.y) > 0.5) discard;
+          float ring = step(0.32, max(q.x, q.y));
+          float pop = exp(-vT * 2.2);
+          vec3 col = mix(uColor, uHot, pop);
+          float a = uOpacity * mix(1.0, 0.3, vFar) * mix(ring, 1.0, pop);
+          gl_FragColor = vec4(col, a);
+        }`,
+    });
+    const nodeMesh = new THREE.Points(ng, nodeMat);
+    nodeMesh.frustumCulled = false;
+    nodeMesh.renderOrder = 3;
+    const focus = new THREE.Vector3(-14, 5, -6);
+    const tmp = new THREE.Vector3();
     return {
       geo: g,
       mat,
       mesh,
-      set(draw: number, opacity: number, n: number) {
+      nodeMesh,
+      set(draw: number, opacity: number, n: number, camera: THREE.Camera, dpr: number) {
         uDraw.value = draw;
         uOpacity.value = opacity;
+        uFocus.value = tmp.copy(focus).applyMatrix4(camera.matrixWorldInverse).z * -1;
+        nodeMat.uniforms.uPx.value = dpr;
         mesh.visible = opacity > 0.001; // gone once faded, so it isn't drawn for the rest of the visit
+        nodeMesh.visible = mesh.visible;
         mat.color.lerpColors(day, night, n);
+        nodeMat.uniforms.uColor.value.copy(mat.color);
       },
     };
   }, [boxes]);
@@ -229,10 +324,11 @@ function Building() {
   const lift = useRef(boxes.map(() => ({ y: 0, v: 0, r: 0, rv: 0 })));
   const hovered = useRef(-1);
 
-  useFrame((_, delta) => {
+  useFrame(({ camera, gl }, delta) => {
     const dt = Math.min(delta, 1 / 30);
     const s = introTime();
-    outlines.set(s < 0 ? 0 : ip(INTRO.wire, INTRO.fill) * 1.06, s < 0 ? 0 : 1 - ip(INTRO.ground + 0.3, INTRO.swoop + 0.6), theme.night);
+    // (drawn a little past 1, so the last edges finish their overshoot and settle)
+    outlines.set(s < 0 ? 0 : ip(INTRO.wire, INTRO.fill) * 1.2, s < 0 ? 0 : 1 - ip(INTRO.ground + 0.3, INTRO.swoop + 0.6), theme.night, camera, gl.getPixelRatio());
     const liftBeat = s === Infinity || s < 0 ? 0 : Math.sin(Math.PI * Math.min(1, Math.max(0, (s - INTRO.lift) / (INTRO.ui + 1.0 - INTRO.lift))));
     boxes.forEach((b, i) => {
       if (b.k !== "l") return;
@@ -293,6 +389,7 @@ function Building() {
         </group>
       ))}
       <primitive object={outlineMesh} />
+      <primitive object={outlines.nodeMesh} />
     </group>
   );
 }
