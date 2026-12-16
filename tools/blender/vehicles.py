@@ -22,7 +22,7 @@ from mathutils import Vector
 OUT = sys.argv[sys.argv.index("--") + 1] if "--" in sys.argv else os.path.abspath("public/assets/vehicles")
 os.makedirs(OUT, exist_ok=True)
 
-MATS = ["Paint", "Stripe", "Glass", "Interior", "Chrome", "Trim", "Rubber", "HeadLens", "TailLens", "Plate", "Liner"]
+MATS = ["Paint", "Stripe", "Accent", "Glass", "Interior", "Chrome", "Trim", "Canopy", "Rubber", "HeadLens", "TailLens", "Plate", "Liner"]
 
 
 def reset():
@@ -515,8 +515,74 @@ def wheel():
     export("wheel")
 
 
+def keke():
+    """A tricycle taxi: a rounded rear tub on two wheels, a nose cowl over the front wheel, a canopy on posts."""
+    reset()
+    W = 0.62
+    tub = cage("keke", [
+        (-1.36, 0.36, 0.86, 0.56, 0.54),
+        (-1.26, 0.30, 0.98, 0.62, 0.6),
+        (0.1, 0.30, 0.98, 0.62, 0.6),
+        (0.42, 0.32, 1.02, 0.56, 0.52),
+        (0.7, 0.36, 1.32, 0.48, 0.4),
+        (1.0, 0.44, 1.32, 0.42, 0.34),
+        (1.2, 0.52, 1.14, 0.3, 0.24),
+        (1.28, 0.6, 0.96, 0.2, 0.16),
+    ], n=4, segs=40)
+    assign(tub, ["Paint", "Glass", "Interior", "Stripe"])
+    smooth(tub)
+    # open the cabin: take the top off the rear tub (it's a seat, not a box)
+    bm = bmesh.new(); bm.from_mesh(tub.data)
+    bmesh.ops.delete(bm, geom=[f for f in bm.faces if f.calc_center_median().z > 0.9 and f.calc_center_median().x < 0.38], context="FACES")
+    bm.to_mesh(tub.data); bm.free()
+    arches(tub, [(1.05, 0.24)], 0.24, 0.24)
+    shell(tub)
+    parts = [tub]
+    # the open cabin: a floor, the passengers' bench and the driver's saddle
+    parts.append(box("floor", (1.5, 1.1, 0.04), (-0.45, 0, 0.56), "Interior"))
+    parts += seats([(-0.62, (-0.36, 0.02, 0.4))], W, 0.5)
+    parts.append(box("saddle", (0.42, 0.36, 0.12), (0.5, 0, 0.92), "Interior", 0.05))
+    # windscreen on the cowl, wiper, handlebar with grips
+    parts.append(box("screen", (0.03, 0.7, 0.46), (1.02, 0, 1.52), "Glass", 0.02))
+    parts.append(box("screenframe", (0.04, 0.74, 0.03), (1.02, 0, 1.76), "Trim", 0.01))
+    parts.append(box("bar", (0.06, 0.66, 0.05), (0.86, 0, 1.18), "Chrome", 0.015))
+    for y in (-0.34, 0.34):
+        parts.append(box("grip", (0.06, 0.12, 0.07), (0.86, y, 1.18), "Rubber", 0.02))
+    # the canopy: a black roof on four posts, rolled-up side curtains, a back panel
+    parts.append(box("roof", (2.5, 1.38, 0.07), (-0.12, 0, 1.84), "Canopy", 0.035))
+    parts.append(box("valance", (2.5, 1.4, 0.1), (-0.12, 0, 1.77), "Canopy", 0.02))
+    for x in (-1.18, 0.86):
+        for y in (-0.6, 0.6):
+            parts.append(cylinder("post", 0.022, 0.92, (x, y, 1.36), "Chrome", axis="Z", verts=10))
+    for y in (-0.66, 0.66):
+        parts.append(cylinder("roll", 0.05, 1.9, (-0.2, y, 1.74), "Canopy", axis="X", verts=10))
+    parts.append(box("back", (0.04, 1.2, 0.62), (-1.22, 0, 1.4), "Canopy", 0.02))
+    # rear mudguards over the rear wheels, and the front fork and guard
+    for y in (-0.66, 0.66):
+        g = cylinder("guard", 0.3, 0.2, (-0.85, y, 0.24), "Paint", axis="Y", verts=24)
+        bm = bmesh.new(); bm.from_mesh(g.data)
+        bmesh.ops.delete(bm, geom=[v for v in bm.verts if v.co.z < 0.3], context="VERTS")
+        bm.to_mesh(g.data); bm.free()
+        parts.append(g)
+    for y in (-0.08, 0.08):
+        parts.append(box("fork", (0.05, 0.03, 0.5), (1.08, y, 0.42), "Chrome", 0.01))
+    # the green band along the tub
+    for y in (-1, 1):
+        parts.append(box("band", (1.6, 0.012, 0.09), (-0.5, y * (W + 0.004), 0.7), "Accent"))
+    # lamps and plates
+    parts.append(cylinder("headref", 0.1, 0.05, (1.27, 0, 0.96), "Chrome", axis="X", verts=18))
+    parts.append(cylinder("head", 0.085, 0.04, (1.3, 0, 0.96), "HeadLens", axis="X", verts=18))
+    for y in (-0.48, 0.48):
+        parts += lamp("tail", -1.35, y, 0.76, 0.1, 0.12, "TailLens", -1)
+    parts.append(box("rplate", (0.02, 0.4, 0.12), (-1.37, 0, 0.6), "Plate", 0.005))
+    g = ground()
+    bake_ao(parts)
+    bpy.data.objects.remove(g, do_unlink=True)
+    export("keke")
+
+
 if __name__ == "__main__":
-    which = sys.argv[sys.argv.index("--") + 2:] if "--" in sys.argv and len(sys.argv) > sys.argv.index("--") + 2 else ["sedan", "suv", "danfo", "wheel"]
+    which = sys.argv[sys.argv.index("--") + 2:] if "--" in sys.argv and len(sys.argv) > sys.argv.index("--") + 2 else ["sedan", "suv", "danfo", "keke", "wheel"]
     for w in which:
         print("BUILDING", w)
         globals()[w]()

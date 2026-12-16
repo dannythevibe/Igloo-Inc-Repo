@@ -51,7 +51,7 @@ const merge = (parts: THREE.BufferGeometry[]) => {
 // ══ TRAFFIC ═══════════════════════════════════════════════════════════════════
 
 /** Vehicles modelled in Blender (tools/blender/vehicles.py): AO baked into vertex colours. */
-const MODELLED = ["sedan", "suv", "danfo"] as const;
+const MODELLED = ["sedan", "suv", "danfo", "keke"] as const;
 const VEH = (k: string) => `/assets/vehicles/${k}.glb`;
 [...MODELLED, "wheel"].forEach((k) => useGLTF.preload(VEH(k)));
 
@@ -146,9 +146,10 @@ export function Traffic() {
     sedan: useGLTF(VEH("sedan")).scene,
     suv: useGLTF(VEH("suv")).scene,
     danfo: useGLTF(VEH("danfo")).scene,
+    keke: useGLTF(VEH("keke")).scene,
     wheel: useGLTF(VEH("wheel")).scene,
   };
-  const modelled = useMemo(() => ({ sedan: byMaterial(glbs.sedan), suv: byMaterial(glbs.suv), danfo: byMaterial(glbs.danfo), wheel: byMaterial(glbs.wheel) }), [glbs.sedan, glbs.suv, glbs.danfo, glbs.wheel]);
+  const modelled = useMemo(() => ({ sedan: byMaterial(glbs.sedan), suv: byMaterial(glbs.suv), danfo: byMaterial(glbs.danfo), keke: byMaterial(glbs.keke), wheel: byMaterial(glbs.wheel) }), [glbs.sedan, glbs.suv, glbs.danfo, glbs.keke, glbs.wheel]);
 
   // the same looks, reading the baked occlusion from the vertex colours
   const baked = useMemo(() => {
@@ -160,6 +161,8 @@ export function Traffic() {
     return {
       Paint: v(mats.paint),
       Stripe: v(new THREE.MeshStandardMaterial({ color: "#0d0d0e", roughness: 0.5 })),
+      Accent: v(new THREE.MeshPhysicalMaterial({ color: "#1f8a3a", roughness: 0.35, clearcoat: 1 })),
+      Canopy: v(new THREE.MeshStandardMaterial({ color: "#151515", roughness: 0.95, side: THREE.DoubleSide })),
       Glass: mats.glass,
       Interior: v(new THREE.MeshLambertMaterial({ color: "#2a2b2e", side: THREE.DoubleSide })),
       Chrome: v(mats.chrome),
@@ -187,9 +190,9 @@ export function Traffic() {
       const b = bodies[kind];
       type Part = [THREE.BufferGeometry, THREE.Material, ((i: number) => string) | null, number?];
       let parts: Part[];
-      if (kind !== "keke") {
+      if (kind in modelled) {
         // the Blender-built body, one draw per material
-        const m = modelled[kind];
+        const m = modelled[kind as keyof typeof modelled];
         parts = [...m.entries()].map(([name, geo]): Part => {
           const mat = name === "Glass" && kind === "danfo" ? mats.open : baked[name] ?? baked.Trim;
           return [geo, mat, name === "Paint" ? (i) => FLEET[i].color : null, name === "Glass" ? 3 : undefined];

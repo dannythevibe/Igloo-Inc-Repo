@@ -285,11 +285,26 @@ function useOutlines(boxes: { c: THREE.Vector3; geo: THREE.BufferGeometry }[]) {
   }, [boxes]);
 }
 
+/** Ambient occlusion baked in Blender for the lab's concrete (tools/blender/lab_ao.py): one atlas, plus each box's atlas UVs. */
+const LAB_AO = { map: "/assets/lab/lab-ao.webp", uv: "/assets/lab/lab-ao.json" };
+function useLabAO() {
+  const txt = useLoader(THREE.FileLoader, LAB_AO.uv) as string;
+  const tex = useTexture(LAB_AO.map);
+  return useMemo(() => {
+    tex.channel = 1; // read through the second UV set (uv1)
+    tex.colorSpace = THREE.NoColorSpace;
+    tex.anisotropy = 8;
+    tex.needsUpdate = true;
+    return { uv: JSON.parse(txt) as Record<string, number[]>, tex };
+  }, [txt, tex]);
+}
+
 function Building() {
   const tex = useTiled("concrete_wall_008", RES);
+  const ao = useLabAO();
   const concrete = useMemo(
-    () => withReveal(weathered(new THREE.MeshStandardMaterial({ ...tex, color: "#d8d2c8", roughness: 1, normalScale: new THREE.Vector2(0.8, 0.8) })), "building"),
-    [tex],
+    () => withReveal(weathered(new THREE.MeshStandardMaterial({ ...tex, color: "#d8d2c8", roughness: 1, normalScale: new THREE.Vector2(0.8, 0.8), aoMap: ao.tex, aoMapIntensity: 1 })), "building"),
+    [tex, ao],
   );
   const glass = useMemo(() => withReveal(new THREE.MeshPhysicalMaterial({ color: "#2a3438", metalness: 0.1, roughness: 0.04, clearcoat: 1, transparent: true, opacity: 0.42, envMapIntensity: 1.4 }), "building"), []);
   const metal = useMemo(() => withReveal(new THREE.MeshStandardMaterial({ color: "#1d1f22", metalness: 0.8, roughness: 0.35 }), "building"), []);
@@ -305,13 +320,27 @@ function Building() {
     () =>
       BUILDING.map(([x0, x1, y0, y1, z0, z1, k], i) => {
         const c = new THREE.Vector3((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2);
-        const geo = worldBox(x1 - x0, y1 - y0, z1 - z0, 4, c, k === "c" || k === "l" ? 0.07 : 0);
+        let geo = worldBox(x1 - x0, y1 - y0, z1 - z0, 4, c, k === "c" || k === "l" ? 0.07 : 0);
+        // the baked occlusion's UVs, in the same (non-indexed) vertex order Blender was given
+        const uv1 = ao.uv[String(i)];
+        if (uv1) {
+          geo = geo.index ? geo.toNonIndexed() : geo;
+          if (uv1.length === geo.attributes.position.count * 2) geo.setAttribute("uv1", new THREE.Float32BufferAttribute(uv1, 2));
+        }
         return { c, geo, k, seed: (i * 0.618) % 1 };
       }),
-    [],
+    [ao],
   );
   const outlines = useOutlines(boxes);
   const outlineMesh = outlines.mesh;
+  // ?debug: hand the exact box geometry to tools/blender/lab_ao.py (for the baked occlusion)
+  useEffect(() => {
+    if (!location.search.includes("dumplab")) return;
+    (window as unknown as { __labBoxes: unknown }).__labBoxes = boxes.map((b) => {
+      const g = b.geo.index ? b.geo.toNonIndexed() : b.geo;
+      return { k: b.k, c: b.c.toArray(), pos: Array.from(g.attributes.position.array as Float32Array).map((v) => Math.round(v * 1e4) / 1e4) };
+    });
+  }, [boxes]);
   // everything that never moves is merged into one mesh per material: a few draw calls instead of dozens
   const merged = useMemo(() => {
     const by: Record<"c" | "g" | "m", THREE.BufferGeometry[]> = { c: [], g: [], m: [] };
@@ -321,6 +350,10 @@ function Building() {
       g.translate(b.c.x, b.c.y, b.c.z);
       by[b.k].push(g.index ? g.toNonIndexed() : g);
     });
+    // every piece of a group must carry the same attributes to merge (the baked UVs only exist on concrete)
+    for (const list of Object.values(by)) {
+      if (!list.every((g) => g.attributes.uv1)) list.forEach((g) => g.deleteAttribute("uv1"));
+    }
     return (Object.keys(by) as ("c" | "g" | "m")[]).map((k) => ({ k, geo: mergeGeometries(by[k]) ?? new THREE.BufferGeometry() }));
   }, [boxes]);
   const groups = useRef<(THREE.Group | null)[]>([]);
@@ -393,6 +426,48 @@ function Building() {
       ))}
       <primitive object={outlineMesh} />
       <primitive object={outlines.nodeMesh} />
+    </group>
+  );
+}
+
+
+/**
+ * The lab's name in solid metal letters on the front of the big cantilever
+ * (modelled in Blender: tools/blender/letters.py). Dark brushed metal by day;
+ * backlit at night, with a halo on the concrete behind.
+ */
+function LabSign() {
+  const { scene } = useGLTF("/assets/lab/lab-letters.glb");
+  const glow = useMemo(radialTexture, []);
+  const { geo, w } = useMemo(() => {
+    let g: THREE.BufferGeometry | null = null;
+    scene.traverse((o) => {
+      if (!g && (o as THREE.Mesh).isMesh) g = (o as THREE.Mesh).geometry.clone();
+    });
+    const geo = g ?? new THREE.BufferGeometry();
+    geo.computeBoundingBox();
+    const bb = geo.boundingBox!;
+    const k = 2.3 / (bb.max.y - bb.min.y);
+    geo.translate(-(bb.min.x + bb.max.x) / 2, -bb.min.y, -bb.min.z);
+    geo.scale(k, k, k);
+    return { geo, w: (bb.max.x - bb.min.x) * k };
+  }, [scene]);
+  const metal = useMemo(() => withReveal(new THREE.MeshStandardMaterial({ color: "#2a2d31", metalness: 0.85, roughness: 0.32, emissive: "#f4f8ff", emissiveIntensity: 0 }), "building"), []);
+  const halo = useMemo(() => new THREE.MeshBasicMaterial({ map: glow, color: "#cfe0ff", transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending, toneMapped: false }), [glow]);
+  const ref = useRef<THREE.Group>(null);
+  useFrame(() => {
+    const n = theme.night;
+    metal.emissiveIntensity = 2.6 * n;
+    halo.opacity = 0.28 * n;
+    if (ref.current) ref.current.visible = !viewer.upstairs;
+  });
+  // the cantilever's front face: x -10.5…27.5, y 26…29.5, at z = 13
+  return (
+    <group ref={ref} position={[8.5, 26.6, 13.0]}>
+      <mesh geometry={geo} material={metal} castShadow />
+      <mesh material={halo} position={[0, 1.15, 0.02]} scale={[w * 1.45, 6.5, 1]}>
+        <planeGeometry />
+      </mesh>
     </group>
   );
 }
@@ -1208,6 +1283,9 @@ export function Desert({ visible }: { visible: boolean }) {
         <Sky active={visible} />
         <Building />
         <Entrance />
+        <Suspense fallback={null}>
+          <Warm><LabSign /></Warm>
+        </Suspense>
         <ExteriorDetails />
         <Ground />
         <Site />

@@ -45,3 +45,9 @@ All other textures are drawn in code at runtime.
 ## Vehicles
 
 - `vehicles/sedan.glb`, `suv.glb`, `danfo.glb`, `wheel.glb`: modelled for this site in Blender from code (`tools/blender/vehicles.py`), with ambient occlusion baked into vertex colours. Original work.
+- `vehicles/keke.glb`: modelled the same way.
+
+## Lab
+
+- `lab/lab-ao.webp` + `lab/lab-ao.json`: ambient occlusion for the lab's concrete, baked in Blender (`tools/blender/lab_ao.py`) from the site's own geometry.
+- `lab/lab-letters.glb`: the lettering, extruded in Blender (`tools/blender/letters.py`) from its built-in font.
