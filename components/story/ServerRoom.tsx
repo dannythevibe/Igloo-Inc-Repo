@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { useFrame, useThree } from "@react-three/fiber";
 import { FloorMaterial } from "./FloorMaterial";
@@ -8,7 +8,7 @@ import { B, coinFlip, GATE, PASSAGE, presenterHand, SERVER, type FlipState } fro
 import { Passage } from "./Passage";
 import { ServerDetails } from "./Details";
 import { prog, smoothstep, story } from "./store";
-import { dustGeometry, dustMaterial, rackMaterial } from "./materials";
+import { dustGeometry, dustMaterial } from "./materials";
 import { tileTexture } from "./textures";
 import { TosCoin } from "./Coin";
 import { Q } from "./quality";
@@ -16,6 +16,21 @@ import { Workstation } from "./Workstation";
 import { CommandWall, DAIS, DAIS_FRONT, Dais, DeskProps, Podium } from "./Command";
 import { CAVE_MOUTH, CaveEnd } from "./Cave";
 import { holo, HoloLightning } from "./Hologram";
+import { dumpRoomLight, lightmapped, useApplyRoomAO, useRoomLight, type RoomLight } from "./bakedAO";
+import { ProbeCapture, useProbe, type ProbeHandle } from "./Probe";
+import { activeScene } from "./timeline";
+
+/** ?dumpserver: hand the aisle to Blender for its light bake (tools/blender/room_light.py), unbaked. */
+const DUMP = typeof window !== "undefined" && location.search.includes("dumpserver");
+/** How bright the aisle's baked light is shown (1 = as Blender traced it). */
+const EXPOSURE = 1.3;
+/** The aisle's reflection probe: mid-aisle at eye height, projected onto the aisle between the rack faces. */
+const APROBE = {
+  at: [0, 1.7, -11] as THREE.Vector3Tuple,
+  min: [-1.18, 0, -25.4] as THREE.Vector3Tuple,
+  max: [1.18, 3.2, 5.5] as THREE.Vector3Tuple,
+};
+const inAisle = (cam: THREE.Camera) => activeScene(story.t) === "server" && cam.position.z < 3 && cam.position.z > -23;
 
 /**
  * Server room: an aisle of racks with blinking status lights, ending in a
@@ -40,38 +55,107 @@ function rackSlots(): Slot[] {
   return slots;
 }
 
-function Racks() {
+/**
+ * A rack's front, as a lit surface: the perforated black steel door, the 1U units behind it,
+ * a paper label and the handle take the room's (baked) light and reflections; the status LEDs
+ * and the light bar glow on their own.
+ */
+const RACK_PATTERN = /* glsl */ `
+  uniform float uTime;
+  varying vec3 vRackW;
+  float rackHash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+  void rackPattern(vec2 p, out vec3 albedo, out vec3 glow) {
+    float seed = floor(vRackW.x * 2.0) * 7.0 + floor(vRackW.z * 1.3) * 3.0;
+    float units = 22.0;
+    float u = floor(p.y * units);
+    vec2 cell = vec2(fract(p.x), fract(p.y * units));
+    float kind = rackHash(vec2(u, seed));
+    vec3 inner = vec3(0.05, 0.055, 0.065) + kind * 0.03;
+    inner *= smoothstep(0.0, 0.06, cell.y) * smoothstep(1.0, 0.94, cell.y) * 0.6 + 0.4;
+    vec2 lp = vec2(fract(p.x * 14.0), cell.y);
+    float ledCol = floor(p.x * 14.0);
+    float on = step(0.6, rackHash(vec2(ledCol, u + seed)));
+    float blink = step(0.5, fract(uTime * (0.4 + rackHash(vec2(u, ledCol + seed)) * 3.0) + rackHash(vec2(seed, u))));
+    float ledDot = smoothstep(0.26, 0.04, length(lp - vec2(0.5, 0.5)));
+    float pick = rackHash(vec2(ledCol * 3.0, u));
+    vec3 ledC = pick < 0.6 ? vec3(0.25, 0.6, 1.0) : pick < 0.85 ? vec3(0.3, 1.0, 0.5) : vec3(1.0, 0.6, 0.15);
+    vec3 led = ledC * ledDot * on * blink * 3.2 * step(p.x, 0.32) * step(0.08, p.x);
+    // the perforated door (hex holes ~11 mm), averaged out at a distance
+    vec2 g = vec2(p.x * 0.66, p.y * 2.24) / 0.011;
+    vec2 rr = vec2(1.0, 1.7320508);
+    vec2 hh = rr * 0.5;
+    vec2 ga = mod(g, rr) - hh;
+    vec2 gb = mod(g - hh, rr) - hh;
+    float d = length(dot(ga, ga) < dot(gb, gb) ? ga : gb);
+    float aa = fwidth(d);
+    float hole = 1.0 - smoothstep(0.3 - aa, 0.3 + aa, d);
+    hole = mix(hole, 0.3, clamp(fwidth(g.x) * 1.6 - 0.4, 0.0, 1.0));
+    vec3 steel = vec3(0.16, 0.17, 0.19);
+    albedo = mix(steel, inner, hole);
+    glow = led * mix(0.5, 1.0, hole);
+    float fr = step(p.x, 0.04) + step(0.96, p.x) + step(p.y, 0.018) + step(0.982, p.y);
+    if (fr > 0.0) albedo = vec3(0.11, 0.115, 0.13);
+    float handle = step(0.86, p.x) * step(p.x, 0.9) * step(0.42, p.y) * step(p.y, 0.6);
+    albedo = mix(albedo, vec3(0.62, 0.65, 0.7), handle);
+    float label = step(0.12, p.x) * step(p.x, 0.5) * step(0.935, p.y) * step(p.y, 0.962);
+    float text = step(0.5, rackHash(floor(vec2(p.x * 60.0, seed)))) * step(0.943, p.y) * step(p.y, 0.954);
+    albedo = mix(albedo, vec3(0.8, 0.82, 0.84) - text * 0.6, label);
+    float bar = step(0.56, p.x) * step(p.x, 0.9) * step(0.942, p.y) * step(p.y, 0.952);
+    glow += bar * vec3(0.2, 0.55, 1.4) * (0.75 + 0.25 * sin(uTime * 1.3 + seed));
+  }
+`;
+
+function rackFaceMaterial(time: { value: number }) {
+  const m = new THREE.MeshStandardMaterial({ color: "#ffffff", metalness: 0.55, roughness: 0.42 });
+  m.defines = { ...(m.defines ?? {}), USE_UV: "" };
+  m.onBeforeCompile = (sh) => {
+    sh.uniforms.uTime = time;
+    sh.vertexShader = sh.vertexShader
+      .replace("#include <common>", "#include <common>\nvarying vec3 vRackW;")
+      .replace("#include <project_vertex>", "#include <project_vertex>\nvRackW = (modelMatrix * vec4(transformed, 1.0)).xyz;");
+    sh.fragmentShader = sh.fragmentShader
+      .replace("#include <common>", "#include <common>\n" + RACK_PATTERN)
+      .replace("#include <color_fragment>", "#include <color_fragment>\nvec3 rackAlbedo; vec3 rackGlow; rackPattern(vUv, rackAlbedo, rackGlow); diffuseColor.rgb *= rackAlbedo;")
+      .replace("#include <emissivemap_fragment>", "#include <emissivemap_fragment>\ntotalEmissiveRadiance += rackGlow;");
+  };
+  m.customProgramCacheKey = () => "tos-rack-face";
+  return m;
+}
+
+function Racks({ light, probe }: { light: RoomLight | null; probe: ProbeHandle }) {
   const slots = useMemo(rackSlots, []);
-  const bodyRef = useRef<THREE.InstancedMesh>(null);
-  const faceRef = useRef<THREE.InstancedMesh>(null);
-  const faceMat = useMemo(rackMaterial, []);
-  useLayoutEffect(() => {
+  const time = useMemo(() => ({ value: 0 }), []);
+  // one geometry for every rack body and one for every face: each rack has its own place in the bake
+  const geo = useMemo(() => {
     const o = new THREE.Object3D();
-    slots.forEach((s, i) => {
-      o.position.copy(s.pos);
-      o.rotation.set(0, s.rotY, 0);
+    const bodies: THREE.BufferGeometry[] = [];
+    const faces: THREE.BufferGeometry[] = [];
+    slots.forEach((sl) => {
+      o.position.copy(sl.pos);
+      o.rotation.set(0, sl.rotY, 0);
       o.updateMatrix();
-      bodyRef.current?.setMatrixAt(i, o.matrix);
+      bodies.push(new THREE.BoxGeometry(RACK.w, RACK.h, RACK.d).applyMatrix4(o.matrix));
       // the face sits on the side that looks into the aisle (+z after rotation)
       o.translateZ(RACK.d / 2 + 0.002);
       o.updateMatrix();
-      faceRef.current?.setMatrixAt(i, o.matrix);
+      faces.push(new THREE.PlaneGeometry(RACK.w - 0.04, RACK.h - 0.06).applyMatrix4(o.matrix));
     });
-    bodyRef.current && (bodyRef.current.instanceMatrix.needsUpdate = true);
-    faceRef.current && (faceRef.current.instanceMatrix.needsUpdate = true);
+    return { body: mergeGeometries(bodies)!, face: mergeGeometries(faces)! };
   }, [slots]);
+  const mats = useMemo(() => {
+    const R = <T extends THREE.MeshStandardMaterial>(m: T, k: number) => (light ? probe.use(lightmapped(m, light, EXPOSURE), k, 0) : m);
+    return {
+      body: R(new THREE.MeshStandardMaterial({ color: "#232830", metalness: 0.6, roughness: 0.45 }), 0.6),
+      face: R(rackFaceMaterial(time), 0.7),
+    };
+  }, [light, probe, time]);
   useFrame(({ clock }) => {
-    faceMat.uniforms.uTime.value = clock.elapsedTime;
+    time.value = clock.elapsedTime;
   });
   return (
     <>
-      <instancedMesh ref={bodyRef} args={[undefined, undefined, slots.length]} frustumCulled={false}>
-        <boxGeometry args={[RACK.w, RACK.h, RACK.d]} />
-        <meshStandardMaterial color="#232830" metalness={0.6} roughness={0.45} />
-      </instancedMesh>
-      <instancedMesh ref={faceRef} args={[undefined, faceMat, slots.length]} frustumCulled={false}>
-        <planeGeometry args={[RACK.w - 0.04, RACK.h - 0.06]} />
-      </instancedMesh>
+      <mesh geometry={geo.body} material={mats.body} userData={{ bake: "rackBody" }} />
+      <mesh geometry={geo.face} material={mats.face} userData={{ bake: "rackFace" }} />
     </>
   );
 }
@@ -145,7 +229,7 @@ function perfTileTexture() {
   return t;
 }
 
-function AisleDetail() {
+function AisleDetail({ light, probe }: { light: RoomLight | null; probe: ProbeHandle }) {
   const geo = useMemo(() => {
     const z0 = 0.3;
     const z1 = -SERVER.aisle + 0.2;
@@ -230,28 +314,31 @@ function AisleDetail() {
     wx.fillStyle = lg;
     wx.fillRect(0, 0, 256, 4);
     const washT = new THREE.CanvasTexture(washC);
+    const R = <T extends THREE.MeshStandardMaterial>(mat: T, k: number) => (light ? probe.use(lightmapped(mat, light, EXPOSURE), k, 0) : mat);
     return {
-      steel: new THREE.MeshStandardMaterial({ color: "#2a2f37", metalness: 0.85, roughness: 0.38 }),
+      steel: R(new THREE.MeshStandardMaterial({ color: "#2a2f37", metalness: 0.85, roughness: 0.38 }), 0.8),
       black: new THREE.MeshStandardMaterial({ color: "#0d0f12", roughness: 0.55 }),
       blue: new THREE.MeshStandardMaterial({ color: "#1e4fb8", roughness: 0.45 }),
       yellow: new THREE.MeshStandardMaterial({ color: "#d9a92c", roughness: 0.5 }),
       kick: new THREE.MeshBasicMaterial({ color: new THREE.Color(0.3, 0.95, 2.6), toneMapped: false }),
-      ends: new THREE.MeshStandardMaterial({ color: "#16191e", metalness: 0.7, roughness: 0.35 }),
-      tiles: new THREE.MeshStandardMaterial({ map: perf, metalness: 0.6, roughness: 0.35, emissive: new THREE.Color("#3f8cff"), emissiveMap: perf, emissiveIntensity: 0.0 }),
-      shafts: new THREE.MeshBasicMaterial({ map: shaft, color: new THREE.Color(0.55, 0.65, 0.85), transparent: true, opacity: 0.11, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide }),
+      ends: R(new THREE.MeshStandardMaterial({ color: "#16191e", metalness: 0.7, roughness: 0.35 }), 0.8),
+      tiles: R(new THREE.MeshStandardMaterial({ map: perf, metalness: 0.6, roughness: 0.35, emissive: new THREE.Color("#3f8cff"), emissiveMap: perf, emissiveIntensity: 0.0 }), 0.8),
+      // a trace of light in the haze under each strip (the bake does the real lighting)
+      shafts: new THREE.MeshBasicMaterial({ map: shaft, color: new THREE.Color(0.55, 0.65, 0.85), transparent: true, opacity: light ? 0.05 : 0.11, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide }),
       wash: new THREE.MeshBasicMaterial({ alphaMap: washT, color: new THREE.Color(0.25, 0.6, 1.4), transparent: true, opacity: 0.22, blending: THREE.AdditiveBlending, depthWrite: false }),
     };
-  }, []);
+  }, [light, probe]);
   return (
     <group>
-      <mesh geometry={geo.steel} material={m.steel} />
+      <mesh geometry={geo.steel} material={m.steel} userData={{ bake: "trays" }} />
       <mesh geometry={geo.black} material={m.black} />
       <mesh geometry={geo.blue} material={m.blue} />
       <mesh geometry={geo.yellow} material={m.yellow} />
-      <mesh geometry={geo.kick} material={m.kick} />
-      <mesh geometry={geo.ends} material={m.ends} />
-      <mesh geometry={geo.tiles} material={m.tiles} />
-      <mesh geometry={geo.wash} material={m.wash} renderOrder={1} />
+      <mesh geometry={geo.kick} material={m.kick} userData={{ emit: 30 }} />
+      <mesh geometry={geo.ends} material={m.ends} userData={{ bake: "rowEnds" }} />
+      <mesh geometry={geo.tiles} material={m.tiles} userData={{ bake: "perfTiles" }} />
+      {/* painted light on the floor, only until the bake is there */}
+      {!light && <mesh geometry={geo.wash} material={m.wash} renderOrder={1} />}
       <mesh geometry={geo.shafts} material={m.shafts} renderOrder={2} />
     </group>
   );
@@ -271,7 +358,7 @@ function Clearing() {
       <mesh position={[0, 3.12, 0.6]} rotation={[Math.PI / 2, 0, 0]} material={m.housing}>
         <torusGeometry args={[1.25, 0.05, 10, 96]} />
       </mesh>
-      <mesh position={[0, 3.075, 0.6]} rotation={[Math.PI / 2, 0, 0]} material={m.halo}>
+      <mesh position={[0, 3.075, 0.6]} rotation={[Math.PI / 2, 0, 0]} material={m.halo} userData={{ emit: 25 }}>
         <torusGeometry args={[1.25, 0.018, 8, 96]} />
       </mesh>
       <Workstation />
@@ -482,7 +569,7 @@ function PresenterVideo({ src, track, visible }: { src: string; track: string; v
   return (
     // he stands on the platform, drawn after the room's glows so he sits in front of them
     <group>
-      <mesh position={[0, DAIS.h + data.bottom + data.height / 2, 0]} material={mat} renderOrder={5}>
+      <mesh position={[0, DAIS.h + data.bottom + data.height / 2, 0]} material={mat} renderOrder={5} userData={{ noOcclude: true }}>
         <planeGeometry args={[data.width, data.height]} />
       </mesh>
       <HoloLightning visible={visible} />
@@ -492,6 +579,16 @@ function PresenterVideo({ src, track, visible }: { src: string; track: string; v
 
 
 export function ServerRoom({ visible }: { visible: boolean }) {
+  return (
+    <Suspense fallback={null}>
+      <ServerRoomInner visible={visible} />
+    </Suspense>
+  );
+}
+
+function ServerRoomInner({ visible }: { visible: boolean }) {
+  const light = DUMP ? null : useRoomLight("server", "aisle");
+  const probe = useProbe(APROBE.at, APROBE.min, APROBE.max, 256);
   const tile = useMemo(() => {
     const t = tileTexture();
     t.repeat.set(2, 24);
@@ -508,6 +605,20 @@ export function ServerRoom({ visible }: { visible: boolean }) {
   const { scene } = useThree();
   const flip = useMemo<FlipState>(() => ({ pos: new THREE.Vector3(), rotX: 0, rotY: 0, scale: 0.09, dark: 0 }), []);
   const room = useRef<THREE.Group>(null);
+  useApplyRoomAO(room, light ?? { uv: {} });
+  useEffect(() => {
+    if (!DUMP) return;
+    (window as unknown as { __dumpServer: () => unknown }).__dumpServer = () => room.current && dumpRoomLight(room.current);
+  }, []);
+  // the aisle's own surfaces: lit by the bake, reflecting the aisle
+  const shell = useMemo(() => {
+    const R = <T extends THREE.MeshStandardMaterial>(m: T, k: number) => (light ? probe.use(lightmapped(m, light, EXPOSURE), k, 0) : m);
+    return {
+      floor: R(new THREE.MeshStandardMaterial({ map: tile, color: "#8a94a3", roughness: 0.2, metalness: 0.35 }), 1.0),
+      ceiling: R(new THREE.MeshStandardMaterial({ color: "#07090c", side: THREE.DoubleSide }), 0.2),
+      tray: R(new THREE.MeshStandardMaterial({ color: "#1a1e24", metalness: 0.8, roughness: 0.4 }), 0.6),
+    };
+  }, [light, probe, tile]);
   const baseBg = useMemo(() => new THREE.Color("#0a0f17"), []);
   const vaultBg = useMemo(() => new THREE.Color("#040607"), []);
 
@@ -546,37 +657,36 @@ export function ServerRoom({ visible }: { visible: boolean }) {
 
       {/* floor */}
       {/* (it ends at the cavern, which has its own stone floor) */}
-      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0, (6 + PZ + CAVE_MOUTH - 0.3) / 2]}>
+      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0, (6 + PZ + CAVE_MOUTH - 0.3) / 2]} material={light ? shell.floor : undefined} userData={{ bake: "floor" }}>
         <planeGeometry args={[12, 6 - (PZ + CAVE_MOUTH - 0.3)]} />
-        <FloorMaterial map={tile} color="#8a94a3" />
+        {!light && <FloorMaterial map={tile} color="#8a94a3" />}
       </mesh>
       {/* ceiling + light strip */}
       {/* the ceiling stops where the aisle opens into the cavern */}
-      <mesh position={[0, 3.2, (6 + PZ + CAVE_MOUTH - 1) / 2]} rotation={[Math.PI / 2, 0, 0]}>
+      <mesh position={[0, 3.2, (6 + PZ + CAVE_MOUTH - 1) / 2]} rotation={[Math.PI / 2, 0, 0]} material={shell.ceiling} userData={{ bake: "ceiling" }}>
         <planeGeometry args={[12, 6 - (PZ + CAVE_MOUTH - 1)]} />
-        <meshStandardMaterial color="#07090c" side={THREE.DoubleSide} />
       </mesh>
       {Array.from({ length: 9 }, (_, i) => (
-        <mesh key={i} position={[0, 3.15, -i * 3]}>
+        <mesh key={i} position={[0, 3.15, -i * 3]} userData={{ emit: 14 }}>
           <boxGeometry args={[0.6, 0.03, 2.2]} />
           <meshBasicMaterial color={[3.2, 3.6, 4.6]} />
         </mesh>
       ))}
       {/* cable trays */}
       {[-1.0, 1.0].map((x) => (
-        <mesh key={x} position={[x, 3.0, -12]}>
+        <mesh key={x} position={[x, 3.0, -12]} material={shell.tray} userData={{ bake: `ceilTray${x}` }}>
           <boxGeometry args={[0.35, 0.06, 26]} />
-          <meshStandardMaterial color="#1a1e24" metalness={0.8} roughness={0.4} />
         </mesh>
       ))}
 
       <group position={[0, 0, PASSAGE.doorZ + PASSAGE.len]}>
         <Passage open={() => smoothstep(B.serverStart + 0.02, B.serverStart + 0.35, story.t)} />
       </group>
-      <Racks />
+      <ProbeCapture probe={probe} center={APROBE.at} when={inAisle} />
+      <Racks light={light} probe={probe} />
       <ServerDetails />
       <Cables />
-      <AisleDetail />
+      <AisleDetail light={light} probe={probe} />
 
       {/* the clearing (its dais, wall and console: see Clearing and Command.tsx) */}
       <group position={[0, 0, PZ]}>

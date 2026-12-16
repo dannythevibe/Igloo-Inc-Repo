@@ -58,6 +58,9 @@ All other textures are drawn in code at runtime.
 ## Corridor and lift (public/assets/upstairs)
 - corridor-light.webp / car-light.webp (+ .json): the corridor's and the lift car's lighting, baked in Blender Cycles from the rooms' own geometry and light fittings (tools/blender/room_light.py, denoised by tools/blender/denoise_atlas.py). Original work.
 
+## Server room (public/assets/server)
+- aisle-light.webp / aisle-light.json: the server aisle's lighting, baked in Blender Cycles from its own geometry and light fittings (tools/blender/room_light.py). Original work.
+
 ## Real cars (public/assets/vehicles/real)
 Rebuilt for real-time use by tools/blender/real_vehicle.py (decimated, re-baked textures, wheels separated). All under CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/); changes were made.
 - **Toyota Camry 2020** by ItsDiyor: https://sketchfab.com/3d-models/toyota-camry-2020-236a5a6e2fa6420fbdf641f4800cd544
