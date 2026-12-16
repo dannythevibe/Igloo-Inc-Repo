@@ -730,14 +730,14 @@ export function Workstation() {
 
   return (
     <group position={[0, 0, SCREEN.cz]}>
-      <mesh geometry={geo.panel} material={mat} />
+      <mesh geometry={geo.panel} material={mat} userData={{ emit: 4, emitColor: [0.6, 0.75, 1] }} />
       <mesh geometry={geo.shell} material={m.shell} />
       <mesh geometry={geo.stand} material={m.stand} />
       <mesh geometry={geo.desk} material={m.desk} />
       <mesh geometry={geo.fascia} material={m.fascia} />
-      <mesh geometry={geo.led} material={m.led} />
+      <mesh geometry={geo.led} material={m.led} userData={{ emit: 18 }} />
       <mesh geometry={geo.sideFrames} material={m.shell} />
-      <mesh geometry={geo.sideScreens} material={m.side} />
+      <mesh geometry={geo.sideScreens} material={m.side} userData={{ emit: 3, emitColor: [0.6, 0.75, 1] }} />
       <mesh geometry={geo.keys} material={m.keys} />
     </group>
   );

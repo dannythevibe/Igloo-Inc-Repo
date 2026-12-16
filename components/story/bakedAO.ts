@@ -89,12 +89,14 @@ export function useApplyRoomAO(root: React.RefObject<THREE.Object3D | null>, ao:
       const id = mesh.userData?.bake as string | undefined;
       if (!mesh.isMesh || !id || mesh.userData.baked === id) return;
       const uv = ao.uv[id];
+      // another bake's surface (a room can hold more than one)
+      if (!uv) return;
       const g = mesh.geometry.index ? mesh.geometry.toNonIndexed() : mesh.geometry.clone();
-      if (!uv || uv.length !== g.attributes.position.count * 2) {
+      if (uv.length !== g.attributes.position.count * 2) {
         console.warn(`baked AO: no matching UVs for "${id}"`);
         return;
       }
-      g.setAttribute("uv1", new THREE.Float32BufferAttribute(uv, 2));
+      g.setAttribute("uv1", new THREE.Float32BufferAttribute(mesh.userData.bakeFlip ? flipCorners(uv.slice(), 2) : uv, 2));
       mesh.geometry = g;
       mesh.userData.baked = id;
     });
@@ -131,13 +133,19 @@ function albedoOf(mesh: THREE.Mesh) {
 }
 
 function emitColour(mesh: THREE.Mesh) {
+  if (mesh.userData.emitColor) return mesh.userData.emitColor as number[];
   const m = (Array.isArray(mesh.material) ? mesh.material[0] : mesh.material) as THREE.MeshStandardMaterial;
   const c = (m.emissive && m.emissive.getHex() ? m.emissive : m.color).clone();
   const k = Math.max(c.r, c.g, c.b) || 1;
   return [c.r / k, c.g / k, c.b / k].map(round);
 }
 
-export function dumpRoomLight(root: THREE.Object3D): LightDump {
+/**
+ * `keep` picks this bake's receivers when a room holds more than one bake (the rest occlude).
+ * `userData.bakeFlip`: a surface seen from behind (a cave's inside): its faces are turned round
+ * for Blender, which lights the front of a face; flipCorners() turns its UVs back.
+ */
+export function dumpRoomLight(root: THREE.Object3D, keep: (id: string) => boolean = () => true): LightDump {
   root.updateMatrixWorld(true);
   const out: LightDump = { receivers: [], occluders: [], emitters: [] };
   const byAlbedo = new Map<string, number[]>();
@@ -161,9 +169,10 @@ export function dumpRoomLight(root: THREE.Object3D): LightDump {
       out.emitters.push({ color: emitColour(mesh), power: mesh.userData.emit as number, pos });
       return;
     }
-    if (mesh.userData.bake) {
+    if (mesh.userData.bake && keep(mesh.userData.bake)) {
       const pos: number[] = [];
       worldTriangles(mesh, pos);
+      if (mesh.userData.bakeFlip) flipCorners(pos, 3);
       out.receivers.push({ id: mesh.userData.bake, albedo: albedoOf(mesh), pos });
       return;
     }
@@ -175,6 +184,17 @@ export function dumpRoomLight(root: THREE.Object3D): LightDump {
   });
   byAlbedo.forEach((pos, key) => out.occluders.push({ albedo: key.split(",").map(Number), pos }));
   return out;
+}
+
+/** Swap the 2nd and 3rd corner of every triangle (positions: n = 3, UVs: n = 2), in place. */
+export function flipCorners(a: number[] | Float32Array, n: number) {
+  for (let t = 0; t + 3 * n <= a.length; t += 3 * n)
+    for (let k = 0; k < n; k++) {
+      const v = a[t + n + k];
+      a[t + n + k] = a[t + 2 * n + k];
+      a[t + 2 * n + k] = v;
+    }
+  return a;
 }
 
 export type RoomLight = { uv: Record<string, number[]>; tex: THREE.Texture; scale: number };
@@ -199,7 +219,7 @@ export function useRoomLight(dir: string, name: string): RoomLight {
  * visitor about) and its sky fill are switched off for it, so what's on screen
  * is the light Blender traced. Reflections (a probe) still add on top.
  */
-export function lightmapped<T extends THREE.MeshStandardMaterial>(mat: T, light: RoomLight | null, exposure = 1): T {
+export function lightmapped<T extends THREE.MeshStandardMaterial>(mat: T, light: RoomLight | null, exposure = 1, direct = 0): T {
   if (!light) return mat;
   mat.lightMap = light.tex;
   // the bake gives the light leaving a white surface; three divides by pi for diffuse surfaces
@@ -213,10 +233,12 @@ export function lightmapped<T extends THREE.MeshStandardMaterial>(mat: T, light:
         // nothing but the baked light reaches the surface diffusely (the texel holds its square root)
         "irradiance = vec3( 0.0 );\n#ifdef USE_LIGHTMAP\n{ vec3 lmT = texture2D( lightMap, vLightMapUv ).rgb; irradiance += lmT * lmT * lightMapIntensity; }\n#endif\n#undef USE_LIGHTMAP\n#include <lights_fragment_maps>\n#define USE_LIGHTMAP\n#if defined( RE_IndirectSpecular )\niblIrradiance = vec3( 0.0 );\n#endif",
       )
-      .replace("#include <lights_fragment_end>", "#include <lights_fragment_end>\nreflectedLight.directDiffuse = vec3( 0.0 );\nreflectedLight.directSpecular = vec3( 0.0 );");
+      // (`direct` keeps a share of the scene's own lights: on a surface whose fine relief is in
+      // its normal map, as rock is, the bake alone would leave the relief flat)
+      .replace("#include <lights_fragment_end>", `#include <lights_fragment_end>\nreflectedLight.directDiffuse *= ${direct.toFixed(3)};\nreflectedLight.directSpecular *= ${direct.toFixed(3)};`);
   };
   const key = mat.customProgramCacheKey.call(mat);
-  mat.customProgramCacheKey = () => `${key}|baked`;
+  mat.customProgramCacheKey = () => `${key}|baked${direct}`;
   mat.needsUpdate = true;
   return mat;
 }

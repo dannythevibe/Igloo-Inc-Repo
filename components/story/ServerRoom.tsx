@@ -20,8 +20,11 @@ import { dumpRoomLight, lightmapped, useApplyRoomAO, useRoomLight, type RoomLigh
 import { ProbeCapture, useProbe, type ProbeHandle } from "./Probe";
 import { activeScene } from "./timeline";
 
-/** ?dumpserver: hand the aisle to Blender for its light bake (tools/blender/room_light.py), unbaked. */
+/** ?dumpserver / ?dumpcave: hand the aisle or the cavern to Blender for its light bake (tools/blender/room_light.py), unbaked. */
 const DUMP = typeof window !== "undefined" && location.search.includes("dumpserver");
+const DUMP_CAVE = typeof window !== "undefined" && location.search.includes("dumpcave");
+/** The cavern's surfaces are baked on their own atlas ("cave:" ids). */
+const isCave = (id: string) => id.startsWith("cave:");
 /** How bright the aisle's baked light is shown (1 = as Blender traced it). */
 const EXPOSURE = 1.3;
 /** The aisle's reflection probe: mid-aisle at eye height, projected onto the aisle between the rack faces. */
@@ -30,6 +33,13 @@ const APROBE = {
   min: [-1.18, 0, -25.4] as THREE.Vector3Tuple,
   max: [1.18, 3.2, 5.5] as THREE.Vector3Tuple,
 };
+/** The cavern's probe: over the walkway in front of the founder, projected onto the vault's box (world space). */
+const CPROBE = {
+  at: [0, 1.9, SERVER.presenterZ + 2.2] as THREE.Vector3Tuple,
+  min: [-7.2, 0, SERVER.presenterZ - 10.5] as THREE.Vector3Tuple,
+  max: [7.2, 6.2, SERVER.presenterZ + 5.9] as THREE.Vector3Tuple,
+};
+const inCave = (cam: THREE.Camera) => activeScene(story.t) === "server" && cam.position.z < SERVER.presenterZ + 6.5;
 const inAisle = (cam: THREE.Camera) => activeScene(story.t) === "server" && cam.position.z < 3 && cam.position.z > -23;
 
 /**
@@ -589,6 +599,8 @@ export function ServerRoom({ visible }: { visible: boolean }) {
 function ServerRoomInner({ visible }: { visible: boolean }) {
   const light = DUMP ? null : useRoomLight("server", "aisle");
   const probe = useProbe(APROBE.at, APROBE.min, APROBE.max, 256);
+  const caveLight = DUMP_CAVE ? null : useRoomLight("server", "cave");
+  const caveProbe = useProbe(CPROBE.at, CPROBE.min, CPROBE.max, 256);
   const tile = useMemo(() => {
     const t = tileTexture();
     t.repeat.set(2, 24);
@@ -606,9 +618,11 @@ function ServerRoomInner({ visible }: { visible: boolean }) {
   const flip = useMemo<FlipState>(() => ({ pos: new THREE.Vector3(), rotX: 0, rotY: 0, scale: 0.09, dark: 0 }), []);
   const room = useRef<THREE.Group>(null);
   useApplyRoomAO(room, light ?? { uv: {} });
+  useApplyRoomAO(room, caveLight ?? { uv: {} });
   useEffect(() => {
-    if (!DUMP) return;
-    (window as unknown as { __dumpServer: () => unknown }).__dumpServer = () => room.current && dumpRoomLight(room.current);
+    const w = window as unknown as { __dumpServer: () => unknown; __dumpCave: () => unknown };
+    if (DUMP) w.__dumpServer = () => room.current && dumpRoomLight(room.current, (id) => !isCave(id));
+    if (DUMP_CAVE) w.__dumpCave = () => room.current && dumpRoomLight(room.current, isCave);
   }, []);
   // the aisle's own surfaces: lit by the bake, reflecting the aisle
   const shell = useMemo(() => {
@@ -683,6 +697,7 @@ function ServerRoomInner({ visible }: { visible: boolean }) {
         <Passage open={() => smoothstep(B.serverStart + 0.02, B.serverStart + 0.35, story.t)} />
       </group>
       <ProbeCapture probe={probe} center={APROBE.at} when={inAisle} />
+      <ProbeCapture probe={caveProbe} center={CPROBE.at} when={inCave} />
       <Racks light={light} probe={probe} />
       <ServerDetails />
       <Cables />
@@ -701,7 +716,7 @@ function ServerRoomInner({ visible }: { visible: boolean }) {
       </group>
       <Clearing />
       <group position={[0, 0, PZ]}>
-        <CaveEnd platformFront={DAIS_FRONT + 0.06} />
+        <CaveEnd platformFront={DAIS_FRONT + 0.06} light={caveLight} probe={caveProbe} />
       </group>
 
       </group>

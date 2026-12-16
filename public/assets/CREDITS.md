@@ -59,6 +59,7 @@ All other textures are drawn in code at runtime.
 - corridor-light.webp / car-light.webp (+ .json): the corridor's and the lift car's lighting, baked in Blender Cycles from the rooms' own geometry and light fittings (tools/blender/room_light.py, denoised by tools/blender/denoise_atlas.py). Original work.
 
 ## Server room (public/assets/server)
+- cave-light.webp / cave-light.json: the cavern's lighting (uplights on the rock, the screen wall, the gantry), baked the same way. Original work.
 - aisle-light.webp / aisle-light.json: the server aisle's lighting, baked in Blender Cycles from its own geometry and light fittings (tools/blender/room_light.py). Original work.
 
 ## Real cars (public/assets/vehicles/real)

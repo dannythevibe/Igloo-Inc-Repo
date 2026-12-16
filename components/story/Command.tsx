@@ -558,10 +558,10 @@ export function CommandWall() {
 
   return (
     <group position={[0, 0, SCREEN.cz]}>
-      <mesh geometry={geo.panels} material={mat} />
+      <mesh geometry={geo.panels} material={mat} userData={{ emit: 3, emitColor: [0.55, 0.75, 1] }} />
       <mesh geometry={geo.shells} material={m.shell} />
       <mesh geometry={geo.steel} material={m.steel} />
-      <mesh geometry={geo.lit} material={m.lit} />
+      <mesh geometry={geo.lit} material={m.lit} userData={{ emit: 18 }} />
       {geo.glow.map((g, i) => (
         <mesh key={i} geometry={g} material={m.glow} renderOrder={1} />
       ))}

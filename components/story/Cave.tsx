@@ -10,6 +10,16 @@ import { Warm } from "./WarmGroup";
 export { CAVE, CAVE_MOUTH, LAB_DOOR };
 import { dustGeometry, dustMaterial } from "./materials";
 import { qCount, tier } from "./quality";
+import { flipCorners, lightmapped, type RoomLight } from "./bakedAO";
+import type { ProbeHandle } from "./Probe";
+
+/** The cavern's bake (tools/blender/room_light.py, ?dumpcave) and its reflection probe, handed down from the server room. */
+type Lit = { light: RoomLight | null; probe: ProbeHandle };
+/** How bright the cavern's baked light is shown, and how much of the scene's own light the rock keeps for its relief. */
+const EXPOSURE = 2.0;
+const ROCK_DIRECT = 0.45;
+/** Baked and reflecting (when there's a bake). */
+const litMat = <T extends THREE.MeshStandardMaterial>({ light, probe }: Lit, m: T, k: number, direct = 0) => (light ? probe.use(lightmapped(m, light, EXPOSURE, direct), k, 0) : m);
 
 /**
  * The end of the server aisle opens into a cavern: the founder's command
@@ -146,15 +156,33 @@ function rockMaterial(side: THREE.Side) {
 }
 
 /** The rock vault and the boulders at its foot: shown once the worker has built them and their shaders are ready. */
-export function CaveRock() {
+export function CaveRock({ lit }: { lit: Lit }) {
   const d = useCave();
-  const back = useMemo(() => rockMaterial(THREE.BackSide), []);
-  const front = useMemo(() => rockMaterial(THREE.FrontSide), []);
-  if (!d) return null;
+  const { light } = lit;
+  const back = useMemo(() => (light ? lightmapped(rockMaterial(THREE.BackSide), light, EXPOSURE, ROCK_DIRECT) : rockMaterial(THREE.BackSide)), [light]);
+  const front = useMemo(() => (light ? lightmapped(rockMaterial(THREE.FrontSide), light, EXPOSURE, ROCK_DIRECT) : rockMaterial(THREE.FrontSide)), [light]);
+  // the rock arrives from its worker after the room: it takes its baked UVs itself
+  const geo = useMemo(() => {
+    if (!d) return null;
+    const take = (g: THREE.BufferGeometry, id: string, flip: boolean) => {
+      const uv = light?.uv[id];
+      if (!uv) return g;
+      const n = g.index ? g.toNonIndexed() : g;
+      if (uv.length !== n.attributes.position.count * 2) {
+        console.warn(`baked light: no matching UVs for "${id}"`);
+        return g;
+      }
+      n.setAttribute("uv1", new THREE.Float32BufferAttribute(flip ? flipCorners(uv.slice(), 2) : uv, 2));
+      return n;
+    };
+    return { rock: take(d.rock, "cave:rock", true), boulders: take(d.boulders, "cave:boulders", false) };
+  }, [d, light]);
+  if (!d || !geo) return null;
   return (
     <Warm>
-      <mesh geometry={d.rock} material={back} position={[0, 0, CAVE.cz]} />
-      <mesh geometry={d.boulders} material={front} />
+      {/* the vault is seen from inside: its faces are turned round for the bake */}
+      <mesh geometry={geo.rock} material={back} position={[0, 0, CAVE.cz]} userData={{ bake: "cave:rock", bakeFlip: true, baked: "cave:rock" }} />
+      <mesh geometry={geo.boulders} material={front} userData={{ bake: "cave:boulders", baked: "cave:boulders" }} />
     </Warm>
   );
 }
@@ -278,7 +306,7 @@ function stoneTexture() {
   return t;
 }
 
-export function CaveFloor() {
+export function CaveFloor({ lit }: { lit: Lit }) {
   const len = CAVE_MOUTH - (CAVE.cz - CAVE.rz);
   const map = useMemo(() => {
     const t = stoneTexture();
@@ -314,8 +342,16 @@ export function CaveFloor() {
     t.repeat.set(16 / 8, len / 8);
     return t;
   }, [len]);
+  // with the bake: lit by it, its wet patches reflecting the cavern (one probe, every device)
+  const baked = useMemo(() => litMat(lit, new THREE.MeshStandardMaterial({ map, color: "#a8aeb8", roughnessMap: wet, roughness: 0.75, metalness: 0.3 }), 1.2), [lit, map, wet]);
+  if (lit.light)
+    return (
+      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.003, CAVE_MOUTH - len / 2]} material={baked} userData={{ bake: "cave:floor" }}>
+        <planeGeometry args={[16, len]} />
+      </mesh>
+    );
   return (
-    <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.003, CAVE_MOUTH - len / 2]}>
+    <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.003, CAVE_MOUTH - len / 2]} userData={{ bake: "cave:floor" }}>
       <planeGeometry args={[16, len]} />
       {tier === "high" ? (
         <FloorMaterial map={map} color="#a8aeb8" mirror={0.5} />
@@ -359,7 +395,7 @@ function signTexture() {
  * ledge: the stairs climb to it, so the ledge is the way into the lab.
  * Built facing the clearing (-x), at LAB_DOOR.
  */
-export function LabDoor() {
+export function LabDoor({ lit }: { lit: Lit }) {
   const geo = useMemo(() => {
     const W = 1.5; // opening
     const H = 2.4;
@@ -404,20 +440,20 @@ export function LabDoor() {
     x.fillStyle = g;
     x.fillRect(0, 0, 128, 128);
     return {
-      concrete: new THREE.MeshStandardMaterial({ map: concreteTexture(), color: "#7d8085", roughness: 0.85 }),
-      steel: new THREE.MeshStandardMaterial({ color: "#2b3038", metalness: 0.9, roughness: 0.35 }),
+      concrete: litMat(lit, new THREE.MeshStandardMaterial({ map: concreteTexture(), color: "#7d8085", roughness: 0.85 }), 0.3),
+      steel: litMat(lit, new THREE.MeshStandardMaterial({ color: "#2b3038", metalness: 0.9, roughness: 0.35 }), 0.9),
       lit: new THREE.MeshBasicMaterial({ color: new THREE.Color(0.5, 1.2, 2.8), toneMapped: false }),
       sign: new THREE.MeshBasicMaterial({ map: signTexture(), toneMapped: false, color: new THREE.Color(1.2, 1.2, 1.25) }),
       pool: new THREE.MeshBasicMaterial({ alphaMap: new THREE.CanvasTexture(c), color: new THREE.Color(0.25, 0.6, 1.4), transparent: true, opacity: 0.25, blending: THREE.AdditiveBlending, depthWrite: false }),
     };
-  }, []);
+  }, [lit]);
   return (
     <group position={[LAB_DOOR.x, LAB_DOOR.y, LAB_DOOR.z]}>
-      <mesh geometry={geo.concrete} material={m.concrete} />
-      <mesh geometry={geo.steel} material={m.steel} />
-      <mesh geometry={geo.lit} material={m.lit} />
-      <mesh geometry={geo.sign} material={m.sign} />
-      <mesh geometry={geo.pool} material={m.pool} renderOrder={1} />
+      <mesh geometry={geo.concrete} material={m.concrete} userData={{ bake: "cave:labConcrete" }} />
+      <mesh geometry={geo.steel} material={m.steel} userData={{ bake: "cave:labSteel" }} />
+      <mesh geometry={geo.lit} material={m.lit} userData={{ emit: 20 }} />
+      <mesh geometry={geo.sign} material={m.sign} userData={{ emit: 4 }} />
+      {!lit.light && <mesh geometry={geo.pool} material={m.pool} renderOrder={1} />}
     </group>
   );
 }
@@ -444,7 +480,7 @@ function grateTexture() {
 }
 
 /** The lit grate from the mouth of the cave to the front of his platform. */
-export function Walkway({ to }: { to: number }) {
+export function Walkway({ to, lit }: { to: number; lit: Lit }) {
   const W = 1.3;
   const z0 = CAVE_MOUTH + 0.6;
   const z1 = to;
@@ -488,18 +524,19 @@ export function Walkway({ to }: { to: number }) {
     return {
       grate: new THREE.MeshStandardMaterial({ color: "#3a3f47", metalness: 0.9, roughness: 0.4, alphaMap: g, alphaTest: 0.5 }),
       pit: new THREE.MeshBasicMaterial({ map: pit, toneMapped: false }),
-      rails: new THREE.MeshStandardMaterial({ color: "#1a1d22", metalness: 0.85, roughness: 0.35 }),
+      rails: litMat(lit, new THREE.MeshStandardMaterial({ color: "#1a1d22", metalness: 0.85, roughness: 0.35 }), 0.9),
       leds: new THREE.MeshBasicMaterial({ color: new THREE.Color(1.6, 1.9, 2.6), toneMapped: false }),
       marks: new THREE.MeshBasicMaterial({ color: new THREE.Color(2.6, 0.9, 0.25), toneMapped: false }),
     };
-  }, [len]);
+  }, [len, lit]);
   return (
     <group>
-      <mesh geometry={geo.pit} material={m.pit} />
-      <mesh geometry={geo.rails} material={m.rails} />
-      <mesh geometry={geo.grate} material={m.grate} />
-      <mesh geometry={geo.leds} material={m.leds} />
-      <mesh geometry={geo.marks} material={m.marks} />
+      <mesh geometry={geo.pit} material={m.pit} userData={{ emit: 6, emitColor: [0.45, 0.7, 1] }} />
+      <mesh geometry={geo.rails} material={m.rails} userData={{ bake: "cave:rails" }} />
+      {/* the grate is mostly holes: it lets the pit's light through in the bake */}
+      <mesh geometry={geo.grate} material={m.grate} userData={{ noOcclude: true }} />
+      <mesh geometry={geo.leds} material={m.leds} userData={{ emit: 20 }} />
+      <mesh geometry={geo.marks} material={m.marks} userData={{ emit: 10 }} />
     </group>
   );
 }
@@ -507,7 +544,7 @@ export function Walkway({ to }: { to: number }) {
 // ── the gantry overhead ──────────────────────────────────────────────────────
 export const GANTRY = { y: 3.5, x: 3.2, z0: -2.8, z1: 2.4 };
 
-export function Gantry() {
+export function Gantry({ lit }: { lit: Lit }) {
   const geo = useMemo(() => {
     const { y, x, z0, z1 } = GANTRY;
     const steel: THREE.BufferGeometry[] = [];
@@ -544,15 +581,15 @@ export function Gantry() {
   }, []);
   const m = useMemo(
     () => ({
-      steel: new THREE.MeshStandardMaterial({ color: "#20242b", metalness: 0.85, roughness: 0.35 }),
+      steel: litMat(lit, new THREE.MeshStandardMaterial({ color: "#20242b", metalness: 0.85, roughness: 0.35 }), 0.9),
       lit: new THREE.MeshBasicMaterial({ color: new THREE.Color(1.9, 2.1, 2.6), toneMapped: false }),
     }),
-    [],
+    [lit],
   );
   return (
     <group>
-      <mesh geometry={geo.steel} material={m.steel} />
-      <mesh geometry={geo.lit} material={m.lit} />
+      <mesh geometry={geo.steel} material={m.steel} userData={{ bake: "cave:gantry" }} />
+      <mesh geometry={geo.lit} material={m.lit} userData={{ emit: 22 }} />
     </group>
   );
 }
@@ -580,7 +617,7 @@ function towerFace() {
   return t;
 }
 
-export function Towers() {
+export function Towers({ lit }: { lit: Lit }) {
   const geo = useMemo(() => {
     const body: THREE.BufferGeometry[] = [];
     const face: THREE.BufferGeometry[] = [];
@@ -595,15 +632,15 @@ export function Towers() {
   }, []);
   const m = useMemo(
     () => ({
-      body: new THREE.MeshStandardMaterial({ color: "#0a0b0d", metalness: 0.6, roughness: 0.25 }),
+      body: litMat(lit, new THREE.MeshStandardMaterial({ color: "#0a0b0d", metalness: 0.6, roughness: 0.25 }), 0.9),
       face: new THREE.MeshBasicMaterial({ map: towerFace(), toneMapped: false, color: new THREE.Color(1.3, 1.3, 1.3) }),
     }),
-    [],
+    [lit],
   );
   return (
     <group>
-      <mesh geometry={geo.body} material={m.body} />
-      <mesh geometry={geo.face} material={m.face} />
+      <mesh geometry={geo.body} material={m.body} userData={{ bake: "cave:towers" }} />
+      <mesh geometry={geo.face} material={m.face} userData={{ emit: 2 }} />
     </group>
   );
 }
@@ -630,7 +667,7 @@ function concreteTexture() {
   return t;
 }
 
-export function Ledge() {
+export function Ledge({ lit }: { lit: Lit }) {
   const L = LEDGE;
   const geo = useMemo(() => {
     const slab: THREE.BufferGeometry[] = [new THREE.BoxGeometry(L.x1 - L.x0, L.h, L.z1 - L.z0).translate((L.x0 + L.x1) / 2, L.h / 2, (L.z0 + L.z1) / 2)];
@@ -657,18 +694,18 @@ export function Ledge() {
   }, []);
   const m = useMemo(
     () => ({
-      slab: new THREE.MeshStandardMaterial({ map: concreteTexture(), color: "#8a8d92", roughness: 0.8, metalness: 0.05 }),
+      slab: litMat(lit, new THREE.MeshStandardMaterial({ map: concreteTexture(), color: "#8a8d92", roughness: 0.8, metalness: 0.05 }), 0.3),
       lit: new THREE.MeshBasicMaterial({ color: new THREE.Color(0.5, 1.2, 2.6), toneMapped: false }),
-      steel: new THREE.MeshStandardMaterial({ color: "#2a2e35", metalness: 0.9, roughness: 0.3 }),
+      steel: litMat(lit, new THREE.MeshStandardMaterial({ color: "#2a2e35", metalness: 0.9, roughness: 0.3 }), 0.9),
       glass: new THREE.MeshStandardMaterial({ color: "#9fb8d6", metalness: 0.2, roughness: 0.05, transparent: true, opacity: 0.12, depthWrite: false, side: THREE.DoubleSide }),
     }),
-    [],
+    [lit],
   );
   return (
     <group>
-      <mesh geometry={geo.slab} material={m.slab} />
-      <mesh geometry={geo.lit} material={m.lit} />
-      <mesh geometry={geo.steel} material={m.steel} />
+      <mesh geometry={geo.slab} material={m.slab} userData={{ bake: "cave:ledge" }} />
+      <mesh geometry={geo.lit} material={m.lit} userData={{ emit: 20 }} />
+      <mesh geometry={geo.steel} material={m.steel} userData={{ bake: "cave:ledgeSteel" }} />
       <mesh geometry={geo.glass} material={m.glass} renderOrder={1} />
     </group>
   );
@@ -683,7 +720,7 @@ export const UPLIGHTS: [number, number, number][] = [
 ];
 
 /** The fixtures themselves: small floor cans with a hot lens, and a soft pool of light on the floor. */
-export function Uplights() {
+export function Uplights({ lit }: { lit: Lit }) {
   const geo = useMemo(() => {
     const cans: THREE.BufferGeometry[] = [];
     const lens: THREE.BufferGeometry[] = [];
@@ -714,26 +751,28 @@ export function Uplights() {
   return (
     <group>
       <mesh geometry={geo.cans} material={m.cans} />
-      <mesh geometry={geo.lens} material={m.lens} />
-      <mesh geometry={geo.pools} material={m.pools} renderOrder={1} />
+      {/* a small, very bright lens: the light that grazes up the rock */}
+      <mesh geometry={geo.lens} material={m.lens} userData={{ emit: 8000 }} />
+      {!lit.light && <mesh geometry={geo.pools} material={m.pools} renderOrder={1} />}
     </group>
   );
 }
 
 /** The whole cavern end, placed at the presenter's spot. */
-export function CaveEnd({ platformFront }: { platformFront: number }) {
+export function CaveEnd({ platformFront, light, probe }: { platformFront: number; light: RoomLight | null; probe: ProbeHandle }) {
+  const lit = useMemo(() => ({ light, probe }), [light, probe]);
   return (
     <group>
-      <CaveRock />
-      <CaveFloor />
+      <CaveRock lit={lit} />
+      <CaveFloor lit={lit} />
       <Cables />
-      <LabDoor />
+      <LabDoor lit={lit} />
       <CaveAir />
-      <Walkway to={platformFront} />
-      <Gantry />
-      <Towers />
-      <Ledge />
-      <Uplights />
+      <Walkway to={platformFront} lit={lit} />
+      <Gantry lit={lit} />
+      <Towers lit={lit} />
+      <Ledge lit={lit} />
+      <Uplights lit={lit} />
     </group>
   );
 }
