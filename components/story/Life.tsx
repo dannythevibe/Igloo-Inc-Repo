@@ -50,8 +50,9 @@ const merge = (parts: THREE.BufferGeometry[]) => {
 
 // ══ TRAFFIC ═══════════════════════════════════════════════════════════════════
 
-/** Vehicles modelled in Blender (tools/blender/vehicles.py): AO baked into vertex colours. */
-const MODELLED = ["sedan", "suv", "danfo", "keke"] as const;
+/** Vehicles modelled in Blender (tools/blender/vehicles.py): AO baked into vertex colours. Only the
+ * keke now: every car, SUV and danfo on the road is a real model (below). */
+const MODELLED = ["keke"] as const;
 const VEH = (k: string) => `/assets/vehicles/${k}.glb`;
 [...MODELLED, "wheel"].forEach((k) => useGLTF.preload(VEH(k)));
 
@@ -61,12 +62,14 @@ const VEH = (k: string) => `/assets/vehicles/${k}.glb`;
  * decimated, one baked atlas (colour with occlusion, a paint mask in its alpha,
  * roughness and metalness), separate glass, and a wheel that spins.
  */
-const REAL = ["camry", "corolla", "danfo"] as const;
+const REAL = ["camry", "corolla", "highlander", "landcruiser", "danfo"] as const;
 type RealModel = (typeof REAL)[number];
 /** The saloon cars that take turns on the road. */
 const SALOONS: RealModel[] = ["camry", "corolla"];
+/** And the SUVs: a Highlander, and the Land Cruiser every Lagos big man drives. */
+const SUVS: RealModel[] = ["highlander", "landcruiser"];
 /** Models whose wheels were separated (and spin); the danfo's are part of its shell. */
-const SPINS: Record<RealModel, boolean> = { camry: true, corolla: true, danfo: false };
+const SPINS: Record<RealModel, boolean> = { camry: true, corolla: true, highlander: true, landcruiser: true, danfo: false };
 const REAL_URL = (m: string, f: string) => `/assets/vehicles/real/${m}${f}`;
 /** Geometry is Draco-compressed; the decoder is served from the site itself (no CDN), for every loader that shares it. */
 const DRACO = "/draco/";
@@ -154,12 +157,13 @@ const FLEET: Car[] = (() => {
   const paints = ["#c7cbd1", "#f1f1ee", "#121417", "#7d1c1c", "#1d2a44", "#5d6670", "#2f4f3a", "#b8b2a6"];
   const out: Car[] = [];
   let saloon = 0;
+  let suv = 0;
   for (const lane of [0, 1]) {
     for (let i = 0; i < 10; i++) {
       const kind = kinds[(i + lane * 3) % kinds.length];
       const color = kind === "danfo" ? "#f2b705" : kind === "keke" ? "#f6c21c" : paints[Math.floor(r() * paints.length)];
-      // the saloon cars are real Camrys and Corollas, alternating
-      const model: RealModel | undefined = kind === "sedan" ? SALOONS[saloon++ % SALOONS.length] : kind === "danfo" ? "danfo" : undefined;
+      // every one a real model: Camrys and Corollas, Highlanders and Land Cruisers, alternating
+      const model: RealModel | undefined = kind === "sedan" ? SALOONS[saloon++ % SALOONS.length] : kind === "suv" ? SUVS[suv++ % SUVS.length] : kind === "danfo" ? "danfo" : undefined;
       out.push({ kind, color, lane, x0: -SPAN + (i + 0.2 + r() * 0.5) * ((2 * SPAN) / 10), wob: r() * 6.28, model });
     }
   }
@@ -201,9 +205,6 @@ export function Traffic() {
   const cars = useRef<(THREE.Group | null)[]>(FLEET.map(() => new THREE.Group()));
 
   const glbs = {
-    sedan: useGLTF(VEH("sedan")).scene,
-    suv: useGLTF(VEH("suv")).scene,
-    danfo: useGLTF(VEH("danfo")).scene,
     keke: useGLTF(VEH("keke")).scene,
     wheel: useGLTF(VEH("wheel")).scene,
   };
@@ -251,7 +252,7 @@ export function Traffic() {
   const lenOf = (c: Car) => (c.model ? real[c.model].info.size[0] : bodies[c.kind].len);
   const widOf = (c: Car) => (c.model ? real[c.model].info.size[1] : bodies[c.kind].wid);
 
-  const modelled = useMemo(() => ({ sedan: byMaterial(glbs.sedan), suv: byMaterial(glbs.suv), danfo: byMaterial(glbs.danfo), keke: byMaterial(glbs.keke), wheel: byMaterial(glbs.wheel) }), [glbs.sedan, glbs.suv, glbs.danfo, glbs.keke, glbs.wheel]);
+  const modelled = useMemo(() => ({ keke: byMaterial(glbs.keke), wheel: byMaterial(glbs.wheel) }), [glbs.keke, glbs.wheel]);
 
   // the same looks, reading the baked occlusion from the vertex colours
   const baked = useMemo(() => {

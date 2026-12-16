@@ -16,6 +16,11 @@ the way a games studio would:
 
   blender -b --factory-startup --python tools/blender/real_vehicle.py -- \
       src.glb out_dir kind length_m tris [--paint REGEX] [--glass REGEX] [--flip] [--size 2048] [--list]
+      [--wheel REGEX] [--glass-names-only] [--drop REGEX] [--wheel-corner fl|fr|rl|rr] [--ao] [--dumphi out.glb]
+
+  After decimating, every face is turned to look out of the car (the site draws front faces only),
+  and the wheel gets its own ambient occlusion so the dish behind the spokes reads as depth.
+  SketchUp exports (every face doubled with a back-side copy): --drop the back-side material.
 """
 import bpy, bmesh, json, math, os, re, sys
 import numpy as np
@@ -37,8 +42,12 @@ def flag(name, default=None):
 PAINT = re.compile(flag("--paint", r"paint|body|carpaint|exterior|coat"), re.I)
 GLASS = re.compile(flag("--glass", r"glass|window|windshield|windscreen|glas"), re.I)
 WHEEL = re.compile(flag("--wheel", r"wheel|tire|tyre|rim|rueda|felge|disk|brake|caliper"), re.I)
+# materials to leave out entirely (a baked ground-shadow card, a showroom floor)
+DROP = re.compile(flag("--drop", r"(?!)"), re.I)
 SIZE = int(flag("--size", "2048"))
 FLIP = bool(flag("--flip", False))
+# only materials named as glass are glass (not every translucent one: tail-light and headlamp lenses keep their colour)
+GLASS_NAMES_ONLY = bool(flag("--glass-names-only", False))
 os.makedirs(OUT, exist_ok=True)
 
 bpy.ops.wm.read_factory_settings(use_empty=True)
@@ -55,6 +64,8 @@ def principled(m):
 def is_glass(m):
     if GLASS.search(m.name):
         return True
+    if GLASS_NAMES_ONLY:
+        return False
     b = principled(m)
     if b is None:
         return False
@@ -89,22 +100,28 @@ if flag("--list"):
         print(f"LIST area={a:8.3f} mat={mn!r} obj={on!r} glass={is_glass(m)} paint={bool(PAINT.search(mn))} wheel={bool(WHEEL.search(on) or WHEEL.search(mn))} col={col}")
     sys.exit(0)
 
-# split every mesh by role: glass / wheel / body
-roles = {"glass": [], "wheel": [], "body": []}
+def invisible(m):
+    """Materials drawn fully see-through (SketchUp's edge lines come through as these)."""
+    b = principled(m)
+    return b is not None and not b.inputs["Alpha"].is_linked and b.inputs["Alpha"].default_value < 0.05
+
+
+# split every mesh by role: glass / wheel / body (and nothing at all, for the invisible)
+roles = {"glass": [], "wheel": [], "body": [], "none": []}
 for o in meshes:
     names = [s.material.name if s.material else "" for s in o.material_slots]
     wheel_obj = bool(WHEEL.search(o.name))
     bm = bmesh.new()
     bm.from_mesh(o.data)
-    parts = {"glass": [], "wheel": [], "body": []}
+    parts = {"glass": [], "wheel": [], "body": [], "none": []}
     for f in bm.faces:
         mn = names[f.material_index] if f.material_index < len(names) else ""
         m = bpy.data.materials.get(mn)
-        r = "glass" if (m and is_glass(m)) else "wheel" if (wheel_obj or WHEEL.search(mn)) else "body"
+        r = "none" if (m and (invisible(m) or DROP.search(mn))) else "glass" if (m and is_glass(m)) else "wheel" if (wheel_obj or WHEEL.search(mn)) else "body"
         parts[r].append(f.index)
     bm.free()
     for r, idx in parts.items():
-        if not idx:
+        if not idx or r == "none":
             continue
         c = o.copy()
         c.data = o.data.copy()
@@ -256,12 +273,19 @@ if wheels:
         # three.js: x forward, y up, z = -Blender y
         pos = [[round(float(cn[0]), 3), round(r, 3), round(float(-cn[1]), 3)] for cn, _ in axles.values()]
         wheel_info = {"r": round(r, 3), "at": pos}
-        # keep the front-left wheel (x > 0, Blender y > 0 is three -z: the left side), centred on its axle
-        fl = axles[(True, True)][0]
+        # keep one wheel, centred on its axle, as a left-hand one (Blender y > 0 is three -z: the left
+        # side), outer face to +y. Normally the front-left; some models copy one wheel to all four
+        # corners without mirroring it, so half of them face the brakes outward: --wheel-corner picks
+        # one that faces out (fl fr rl rr), and a right-hand one is turned round to the left
+        corner = flag("--wheel-corner", "fl")
+        q = (corner[0] == "f", corner[1] == "l")
+        fl = axles[q][0]
         bm = bmesh.new()
         bm.from_mesh(wheels.data)
-        bmesh.ops.delete(bm, geom=[v for v in bm.verts if not (v.co.x > 0 and v.co.y > 0)], context="VERTS")
+        bmesh.ops.delete(bm, geom=[v for v in bm.verts if not ((v.co.x > 0) == q[0] and (v.co.y > 0) == q[1])], context="VERTS")
         bmesh.ops.translate(bm, verts=bm.verts, vec=Vector((-fl[0], -fl[1], -fl[2])))
+        if not q[1]:
+            bmesh.ops.rotate(bm, verts=bm.verts, cent=Vector(), matrix=Matrix.Rotation(math.pi, 3, "Z"))
         bm.to_mesh(wheels.data)
         bm.free()
         print("WHEELS", wheel_info)
@@ -353,6 +377,10 @@ if flag("--dumphi"):
     bpy.ops.object.select_all(action="DESELECT")
     hi.select_set(True)
     bpy.ops.export_scene.gltf(filepath=flag("--dumphi"), export_format="GLB", use_selection=True)
+    if wheels:
+        bpy.ops.object.select_all(action="DESELECT")
+        wheels.select_set(True)
+        bpy.ops.export_scene.gltf(filepath=flag("--dumphi").replace(".glb", "_wheel.glb"), export_format="GLB", use_selection=True)
     sys.exit(0)
 
 # body clean-up, after the wheels are out (their rims are often textured discs with see-through
@@ -362,6 +390,47 @@ drop_under_paint(hi)
 lift_paint(hi)
 
 # ── 4. the low-poly copy, one atlas ───────────────────────────────────────────
+def orient_outward(obj):
+    """Welding and decimating a model of mixed winding leaves faces pointing into the car; the site
+    draws front faces only, so those show as holes (a door panel you can see the seats through).
+    Each face looks out along both of its sides: it faces whichever side escapes the car. A sheet
+    that escapes both ways (a single-skin panel) faces away from the car's middle; faces that
+    can't see out either way (cabin, seats) are left as modelled."""
+    bm = bmesh.new()
+    bm.from_mesh(obj.data)
+    bm.faces.ensure_lookup_table()
+    tree = BVHTree.FromBMesh(bm)
+    lo_, hi_ = bounds([obj])
+    mid = (lo_ + hi_) / 2
+    half = (hi_ - lo_) / 2
+    flip, sheet = [], 0
+    for f in bm.faces:
+        n = f.normal
+        if n.length < 0.5:
+            continue
+        c = f.calc_center_median()
+        t = n.orthogonal().normalized()
+        b = n.cross(t)
+        out_ = in_ = 0
+        for k in range(6):
+            d = n if k == 0 else (n + 0.8 * (t * math.cos(k * 1.2566) + b * math.sin(k * 1.2566))).normalized()
+            out_ += tree.ray_cast(c + n * 1e-3, d, 30)[0] is None
+            in_ += tree.ray_cast(c - n * 1e-3, -d, 30)[0] is None
+        if in_ - out_ >= 2:
+            flip.append(f)
+        elif out_ >= 4 and in_ >= 4:
+            sheet += 1
+            r = c - mid
+            g = Vector((r.x / half.x ** 2, r.y / half.y ** 2, r.z / half.z ** 2))  # ellipsoid outward
+            if n.dot(g) < 0:
+                flip.append(f)
+    bmesh.ops.reverse_faces(bm, faces=flip)
+    bm.to_mesh(obj.data)
+    bm.free()
+    obj.data.update()
+    print("ORIENTED", obj.name, "flipped", len(flip), "of", len(obj.data.polygons), "single sheets", sheet)
+
+
 def lowpoly(src, name, budget):
     lo_ = src.copy()
     lo_.data = src.data.copy()
@@ -384,6 +453,7 @@ def lowpoly(src, name, budget):
         mod.use_collapse_triangulate = True
         bpy.context.view_layer.objects.active = lo_
         bpy.ops.object.modifier_apply(modifier=mod.name)
+    orient_outward(lo_)
     for u in list(lo_.data.uv_layers):
         lo_.data.uv_layers.remove(u)
     lo_.data.uv_layers.new(name="atlas")
@@ -521,7 +591,7 @@ def unwhite(saved):
             m.node_tree.links.new(l, s)
 
 
-def bake_set(src, lo_, size, name):
+def bake_set(src, lo_, size, name, wheel=False):
     sc.cycles.samples = 4
     # the authored base colour, straight (a diffuse-colour bake reads black on metallic paint)
     s = emit_override(base_of)
@@ -538,12 +608,25 @@ def bake_set(src, lo_, size, name):
     sc.cycles.samples = 64
     sc.render.bake.use_selected_to_active = False
     sc.world = sc.world or bpy.data.worlds.new("w")
-    sc.world.light_settings.distance = 1.2
+    # the wheel sits at the origin, inside the car's floor: it sees only itself while it bakes,
+    # over a short reach (the barrel and brake behind the spokes, the recess round the hub)
+    hidden = [o for o in sc.objects if wheel and o is not lo_ and not o.hide_render]
+    for o in hidden:
+        o.hide_render = True
+    sc.world.light_settings.distance = 0.22 if wheel else 1.2
     ao = bake(lo_, lo_, "AO", size, "ao")
+    for o in hidden:
+        o.hide_render = False
     sc.render.bake.use_selected_to_active = True
     # self-occlusion of a decimated shell is unreliable (any inward face bakes the dark cabin into the
-    # paint), and the site adds its own ambient occlusion and contact shadow: off unless asked for
-    occl = 0.35 + 0.65 * ao[..., :1] if flag("--ao") else np.ones_like(ao[..., :1])
+    # paint), and the site adds its own ambient occlusion and contact shadow: off unless asked for.
+    # The wheel keeps its full detail, and without it spokes and the dish behind them read as one disc.
+    if wheel:
+        occl = 0.08 + 0.92 * ao[..., :1] ** 1.5
+    elif flag("--ao"):
+        occl = 0.35 + 0.65 * ao[..., :1]
+    else:
+        occl = np.ones_like(ao[..., :1])
     rgb = np.clip(color[..., :3] * occl, 0, 1)
     # texels that baked as the paint's white are paint, whatever the (aliased) mask said at that edge
     pw = np.all(np.abs(color[..., :3] - 0.9) < 0.02, axis=-1, keepdims=True)
@@ -567,7 +650,7 @@ ground = bpy.context.active_object
 ground.name = "ground_tmp"
 
 body_imgs = bake_set(hi, lo_body, SIZE, "Body")
-wheel_imgs = bake_set(wheels, lo_wheel, SIZE // 2, "Wheel") if lo_wheel else None
+wheel_imgs = bake_set(wheels, lo_wheel, SIZE // 2, "Wheel", wheel=True) if lo_wheel else None
 bpy.data.objects.remove(ground)
 
 
