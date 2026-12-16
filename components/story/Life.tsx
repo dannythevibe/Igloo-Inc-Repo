@@ -1,6 +1,6 @@
 import { useLayoutEffect, useMemo, useRef, type ReactNode } from "react";
-import { useFrame, useThree } from "@react-three/fiber";
-import { useGLTF } from "@react-three/drei";
+import { useFrame, useLoader, useThree } from "@react-three/fiber";
+import { useGLTF, useTexture } from "@react-three/drei";
 import * as THREE from "three";
 import { RoundedBoxGeometry } from "three/examples/jsm/geometries/RoundedBoxGeometry.js";
 import { Suspense } from "react";
@@ -55,6 +55,61 @@ const MODELLED = ["sedan", "suv", "danfo", "keke"] as const;
 const VEH = (k: string) => `/assets/vehicles/${k}.glb`;
 [...MODELLED, "wheel"].forEach((k) => useGLTF.preload(VEH(k)));
 
+/**
+ * Real cars: high-detail CC-BY models of the cars Lagos actually drives (see
+ * public/assets/CREDITS.md), rebuilt as game assets by tools/blender/real_vehicle.py:
+ * decimated, one baked atlas (colour with occlusion, a paint mask in its alpha,
+ * roughness and metalness), separate glass, and a wheel that spins.
+ */
+const REAL = ["camry", "corolla", "danfo"] as const;
+type RealModel = (typeof REAL)[number];
+/** The saloon cars that take turns on the road. */
+const SALOONS: RealModel[] = ["camry", "corolla"];
+/** Models whose wheels were separated (and spin); the danfo's are part of its shell. */
+const SPINS: Record<RealModel, boolean> = { camry: true, corolla: true, danfo: false };
+const REAL_URL = (m: string, f: string) => `/assets/vehicles/real/${m}${f}`;
+/** Geometry is Draco-compressed; the decoder is served from the site itself (no CDN), for every loader that shares it. */
+const DRACO = "/draco/";
+useGLTF.setDecoderPath(DRACO);
+REAL.forEach((m) => useGLTF.preload(REAL_URL(m, ".glb"), DRACO));
+type RealInfo = { wheel: { r: number; at: [number, number, number][] } | null; size: [number, number, number] };
+
+/** The baked atlas: per-car paint (instance colour) lands only where the mask (red of the ORM map) says paint, and so does the clearcoat. */
+function realMaterial(base: THREE.Texture, orm: THREE.Texture, coat: boolean) {
+  base.colorSpace = THREE.SRGBColorSpace;
+  orm.colorSpace = THREE.NoColorSpace;
+  for (const t of [base, orm]) {
+    // three loads these as ImageBitmaps already flipped (flipY can't be changed after decoding),
+    // so the geometry's glTF UVs are flipped to match instead (see the Real cars loader)
+    t.anisotropy = 8;
+    t.needsUpdate = true;
+  }
+  const m = new THREE.MeshPhysicalMaterial({ map: base, roughnessMap: orm, metalnessMap: orm, roughness: 1, metalness: 1, clearcoat: coat ? 1 : 0, clearcoatRoughness: 0.07, envMapIntensity: 1.2 });
+  m.onBeforeCompile = (sh) => {
+    sh.fragmentShader = sh.fragmentShader
+      .replace(
+        "#include <map_fragment>",
+        `float paintMask = 0.0;
+        #ifdef USE_MAP
+          diffuseColor.rgb *= texture2D( map, vMapUv ).rgb;
+        #endif
+        #ifdef USE_ROUGHNESSMAP
+          // the paint mask rides in the roughness/metal map's spare red channel
+          paintMask = texture2D( roughnessMap, vRoughnessMapUv ).r;
+        #endif`,
+      )
+      .replace(
+        "#include <color_fragment>",
+        `#if defined( USE_COLOR )
+          diffuseColor.rgb *= mix( vec3( 1.0 ), vColor.rgb, paintMask );
+        #endif`,
+      )
+      .replace("#include <lights_physical_fragment>", "#include <lights_physical_fragment>\n#ifdef USE_CLEARCOAT\n  material.clearcoat *= paintMask;\n#endif");
+  };
+  m.customProgramCacheKey = () => `tos-real-car-${coat}`;
+  return m;
+}
+
 /** Merge a loaded vehicle into one geometry per material name, in the vehicle's own space. */
 function byMaterial(scene: THREE.Object3D) {
   scene.updateMatrixWorld(true);
@@ -91,18 +146,21 @@ const LANES = [
 ];
 const SPAN = 120; // vehicles loop over x ∈ [-SPAN, SPAN]
 
-type Car = { kind: Kind; color: string; lane: number; x0: number; wob: number };
+type Car = { kind: Kind; color: string; lane: number; x0: number; wob: number; model?: RealModel };
 /** Busy, as Lagos is: ten to a lane, mostly danfos, kekes and saloon cars. */
 const FLEET: Car[] = (() => {
   const r = seeded(4242);
   const kinds: Kind[] = ["danfo", "sedan", "keke", "danfo", "suv", "sedan", "keke", "danfo", "sedan", "suv"];
   const paints = ["#c7cbd1", "#f1f1ee", "#121417", "#7d1c1c", "#1d2a44", "#5d6670", "#2f4f3a", "#b8b2a6"];
   const out: Car[] = [];
+  let saloon = 0;
   for (const lane of [0, 1]) {
     for (let i = 0; i < 10; i++) {
       const kind = kinds[(i + lane * 3) % kinds.length];
       const color = kind === "danfo" ? "#f2b705" : kind === "keke" ? "#f6c21c" : paints[Math.floor(r() * paints.length)];
-      out.push({ kind, color, lane, x0: -SPAN + (i + 0.2 + r() * 0.5) * ((2 * SPAN) / 10), wob: r() * 6.28 });
+      // the saloon cars are real Camrys and Corollas, alternating
+      const model: RealModel | undefined = kind === "sedan" ? SALOONS[saloon++ % SALOONS.length] : kind === "danfo" ? "danfo" : undefined;
+      out.push({ kind, color, lane, x0: -SPAN + (i + 0.2 + r() * 0.5) * ((2 * SPAN) / 10), wob: r() * 6.28, model });
     }
   }
   return out;
@@ -149,6 +207,50 @@ export function Traffic() {
     keke: useGLTF(VEH("keke")).scene,
     wheel: useGLTF(VEH("wheel")).scene,
   };
+  const realGltf = useGLTF(REAL.map((m) => REAL_URL(m, ".glb")), DRACO);
+  const realInfo = useLoader(THREE.FileLoader, REAL.map((m) => REAL_URL(m, ".json"))) as string[];
+  // body colour + roughness/metal for every model; the wheels' own pair where the wheels spin
+  const texUrls = REAL.flatMap((m) => [REAL_URL(m, "_body.webp"), REAL_URL(m, "_body_orm.webp"), ...(SPINS[m] ? [REAL_URL(m, "_wheel.webp"), REAL_URL(m, "_wheel_orm.webp")] : [])]);
+  const realTex = useTexture(texUrls);
+  const real = useMemo(() => {
+    const out = {} as Record<RealModel, { body: THREE.BufferGeometry; glass?: THREE.BufferGeometry; wheel?: THREE.BufferGeometry; bodyMat: THREE.Material; wheelMat: THREE.Material; info: RealInfo }>;
+    REAL.forEach((m, k) => {
+      const scene = realGltf[k].scene;
+      scene.updateMatrixWorld(true);
+      const parts: Record<string, THREE.BufferGeometry[]> = {};
+      scene.traverse((o) => {
+        const mesh = o as THREE.Mesh;
+        if (!mesh.isMesh) return;
+        // the node is named after the Blender object: Body, Wheel or Glass
+        let n: THREE.Object3D | null = mesh;
+        while (n && !/^(Body|Wheel|Glass)/.test(n.name)) n = n.parent;
+        const role = n ? n.name.replace(/[._]\d+$/, "") : "Body";
+        const g = mesh.geometry.clone().applyMatrix4(mesh.matrixWorld);
+        for (const a of Object.keys(g.attributes)) if (!["position", "normal", "uv"].includes(a)) g.deleteAttribute(a);
+        // glTF UVs run top-down; our textures arrive bottom-up (see realMaterial)
+        const uv = g.attributes.uv as THREE.BufferAttribute | undefined;
+        if (uv) for (let i = 0; i < uv.count; i++) uv.setY(i, 1 - uv.getY(i));
+        (parts[role] ??= []).push(g.index ? g.toNonIndexed() : g);
+      });
+      const merged = (r: string) => (parts[r] ? mergeGeometries(parts[r], false) ?? undefined : undefined);
+      const at = REAL.slice(0, k).reduce((n, p) => n + (SPINS[p] ? 4 : 2), 0);
+      const t = realTex.slice(at, at + (SPINS[m] ? 4 : 2));
+      const bodyMat = realMaterial(t[0], t[1], true);
+      out[m] = {
+        body: merged("Body")!,
+        glass: merged("Glass"),
+        wheel: SPINS[m] ? merged("Wheel") : undefined,
+        bodyMat,
+        wheelMat: SPINS[m] ? realMaterial(t[2], t[3], false) : bodyMat,
+        info: JSON.parse(realInfo[k]) as RealInfo,
+      };
+    });
+    return out;
+  }, [realGltf, realInfo, realTex]);
+  // length of each car on the road (real cars by their real size)
+  const lenOf = (c: Car) => (c.model ? real[c.model].info.size[0] : bodies[c.kind].len);
+  const widOf = (c: Car) => (c.model ? real[c.model].info.size[1] : bodies[c.kind].wid);
+
   const modelled = useMemo(() => ({ sedan: byMaterial(glbs.sedan), suv: byMaterial(glbs.suv), danfo: byMaterial(glbs.danfo), keke: byMaterial(glbs.keke), wheel: byMaterial(glbs.wheel) }), [glbs.sedan, glbs.suv, glbs.danfo, glbs.keke, glbs.wheel]);
 
   // the same looks, reading the baked occlusion from the vertex colours
@@ -184,11 +286,34 @@ export function Traffic() {
     const flat = new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2);
     const plane = (x: number, sx: number, sz: number, y = 0.05) => flat.clone().scale(sx, 1, sz).translate(x, y, 0);
     const out: { mesh: THREE.InstancedMesh; cars: number[] }[] = [];
+    type Part = [THREE.BufferGeometry, THREE.Material, ((i: number) => string) | null, number?];
+    const planes = (len: number, wid: number): Part[] => [
+      // soft contact shadow (the scene's shadows are frozen after the intro), then the night glows on the road
+      [plane(0, len * 1.25, wid * 1.6, 0.045), mats.shadow, null, 1],
+      [plane(len / 2 + 5, 11, 4.2), mats.beam, null, 2],
+      [plane(-len / 2 - 1.2, 3, 2.4), mats.red, null, 2],
+    ];
+    const add = (parts: Part[], ids: number[]) =>
+      parts.forEach(([geo, mat, color, order]) => {
+        const im = new THREE.InstancedMesh(geo, mat, ids.length);
+        im.frustumCulled = false;
+        im.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+        if (order) im.renderOrder = order;
+        if (color) ids.forEach((id, k) => im.setColorAt(k, new THREE.Color(color(id))));
+        out.push({ mesh: im, cars: ids });
+      });
+    REAL.forEach((model) => {
+      const ids = FLEET.map((c, i) => (c.model === model ? i : -1)).filter((i) => i >= 0);
+      if (!ids.length) return;
+      const r = real[model];
+      const parts: Part[] = [[r.body, r.bodyMat, (i) => FLEET[i].color]];
+      if (r.glass) parts.push([r.glass, mats.glass, null, 3]);
+      add([...parts, ...planes(r.info.size[0], r.info.size[1])], ids);
+    });
     (Object.keys(bodies) as Kind[]).forEach((kind) => {
-      const ids = FLEET.map((c, i) => (c.kind === kind ? i : -1)).filter((i) => i >= 0);
+      const ids = FLEET.map((c, i) => (c.kind === kind && !c.model ? i : -1)).filter((i) => i >= 0);
       if (!ids.length) return;
       const b = bodies[kind];
-      type Part = [THREE.BufferGeometry, THREE.Material, ((i: number) => string) | null, number?];
       let parts: Part[];
       if (kind in modelled) {
         // the Blender-built body, one draw per material
@@ -208,27 +333,14 @@ export function Traffic() {
           [b.tail, mats.tail, null],
         ];
       }
-      parts.push(
-        // soft contact shadow (the scene's shadows are frozen after the intro), then the night glows on the road
-        [plane(0, b.len * 1.25, b.wid * 1.6, 0.045), mats.shadow, null, 1],
-        [plane(b.len / 2 + 5, 11, 4.2), mats.beam, null, 2],
-        [plane(-b.len / 2 - 1.2, 3, 2.4), mats.red, null, 2],
-      );
-      parts.forEach(([geo, mat, color, order]) => {
-        const im = new THREE.InstancedMesh(geo, mat, ids.length);
-        im.frustumCulled = false;
-        im.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-        if (order) im.renderOrder = order;
-        if (color) ids.forEach((id, k) => im.setColorAt(k, new THREE.Color(color(id))));
-        out.push({ mesh: im, cars: ids });
-      });
+      add([...parts, ...planes(b.len, b.wid)], ids);
     });
     return out;
-  }, [bodies, mats, modelled, baked]);
+  }, [bodies, mats, modelled, baked, real]);
 
   // headlight flares, all in one draw
   const flares = useMemo(() => {
-    const spots = FLEET.flatMap((c, i) => (c.kind === "keke" ? [0] : [0.6, -0.6]).map((z) => ({ car: i, at: new THREE.Vector3(bodies[c.kind].len / 2 + 0.1, c.kind === "danfo" ? 0.9 : c.kind === "keke" ? 0.92 : c.kind === "suv" ? 0.98 : 0.72, z) })));
+    const spots = FLEET.flatMap((c, i) => (c.kind === "keke" ? [0] : [0.62, -0.62]).map((z) => ({ car: i, at: new THREE.Vector3(lenOf(c) / 2 + 0.05, c.kind === "danfo" ? 0.9 : c.kind === "keke" ? 0.92 : c.kind === "suv" ? 0.98 : 0.74, z * (widOf(c) / 1.9)) })));
     const g = new THREE.BufferGeometry();
     g.setAttribute("position", new THREE.Float32BufferAttribute(new Float32Array(spots.length * 3), 3));
     g.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 1e4);
@@ -236,10 +348,26 @@ export function Traffic() {
     pts.frustumCulled = false;
     pts.renderOrder = 3;
     return { pts, spots };
-  }, [bodies, mats]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [bodies, mats, real]);
 
   // every wheel of every vehicle: one instanced draw per wheel material (tyre, rim, the dark of the dish)
-  const wheelList = useMemo(() => FLEET.flatMap((c, i) => bodies[c.kind].wheels.map((w) => ({ car: i, at: new THREE.Vector3(...w), r: bodies[c.kind].wheelR }))), [bodies]);
+  const wheelList = useMemo(() => FLEET.flatMap((c, i) => (c.model ? [] : bodies[c.kind].wheels.map((w) => ({ car: i, at: new THREE.Vector3(...w), r: bodies[c.kind].wheelR })))), [bodies]);
+  // the real cars' own wheels, one instanced draw per model; the right-hand ones turned to face out
+  const realWheels = useMemo(
+    () =>
+      REAL.flatMap((model) => {
+        const r = real[model];
+        if (!r.wheel || !r.info.wheel) return [];
+        const wi = r.info.wheel;
+        const list = FLEET.flatMap((c, i) => (c.model === model ? wi.at.map((a) => ({ car: i, at: new THREE.Vector3(...a), flip: a[2] > 0 })) : []));
+        const im = new THREE.InstancedMesh(r.wheel, r.wheelMat, list.length);
+        im.frustumCulled = false;
+        im.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+        return [{ im, list, r: wi.r }];
+      }),
+    [real],
+  );
   const wheelMeshes = useMemo(
     () =>
       [...modelled.wheel.entries()].map(([name, geo]) => {
@@ -282,7 +410,7 @@ export function Traffic() {
       const st = state[i];
       // anything that would have popped into view when the scene appeared waits until it wraps round
       if (!st.shown) st.shown = Math.abs(x - camera.position.x) > 75 || (t - start.current > 0.2 && Math.abs(st.x - x) > 100);
-      st.spin += (speed * dt) / bodies[c.kind].wheelR;
+      st.spin += (speed * dt) / (c.model && real[c.model].info.wheel ? real[c.model].info.wheel.r : bodies[c.kind].wheelR);
       st.x = x;
       g.position.set(x, 0.02 + Math.sin(t * 9 + c.wob) * 0.008, lane.z);
       g.rotation.y = lane.dir > 0 ? 0 : Math.PI;
@@ -318,6 +446,19 @@ export function Traffic() {
         wheelMeshes.forEach((wm) => wm.setMatrixAt(k, m));
       });
       wheelMeshes.forEach((wm) => (wm.instanceMatrix.needsUpdate = true));
+      realWheels.forEach(({ im, list }) => {
+        list.forEach((w, k) => {
+          const g = cars.current[w.car]!;
+          const st = state[w.car];
+          if (!st.shown) return im.setMatrixAt(k, zero);
+          v.copy(w.at).applyEuler(e.set(0, g.rotation.y, 0)).add(g.position);
+          // the wheel was modelled on the left (-z) side; the right-hand ones are turned round to face out
+          q.setFromEuler(e.set(0, g.rotation.y + (w.flip ? Math.PI : 0), w.flip ? st.spin : -st.spin));
+          m.compose(v, q, s.set(1, 1, 1));
+          im.setMatrixAt(k, m);
+        });
+        im.instanceMatrix.needsUpdate = true;
+      });
     }
   });
 
@@ -328,10 +469,14 @@ export function Traffic() {
       ))}
       <primitive object={flares.pts} />
       <Suspense fallback={null}>
-        <Riders fleet={FLEET} cars={cars} shown={(i) => state[i].shown} />
+        {/* the danfo's windows are part of its painted shell: nobody inside would show */}
+        <Riders fleet={FLEET} cars={cars} shown={(i) => state[i].shown && FLEET[i].model !== "danfo"} />
       </Suspense>
       {wheelMeshes.map((wm, i) => (
         <primitive key={`w${i}`} object={wm} />
+      ))}
+      {realWheels.map(({ im }, i) => (
+        <primitive key={`rw${i}`} object={im} />
       ))}
     </group>
   );

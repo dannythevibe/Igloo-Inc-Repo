@@ -54,3 +54,10 @@ All other textures are drawn in code at runtime.
 
 ## Gallery (public/assets/gallery)
 - gallery-ao.webp / gallery-ao.json: ambient occlusion baked in Blender Cycles from the hall's own geometry (tools/blender/room_ao.py). Original work.
+
+## Real cars (public/assets/vehicles/real)
+Rebuilt for real-time use by tools/blender/real_vehicle.py (decimated, re-baked textures, wheels separated). Both under CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/); changes were made.
+- **Toyota Camry 2020** by ItsDiyor: https://sketchfab.com/3d-models/toyota-camry-2020-236a5a6e2fa6420fbdf641f4800cd544
+- **Corolla 2020 (FREE) (HIGHPOLY)** by AzimSharif: https://sketchfab.com/3d-models/corolla-2020-free-highpoly-91dc91d485454aad989cbf96bc86bf9a
+- **Toyota Hiace Microbus Port Said Al-5000 Line** by Abdelrahman Elbaqsawi: https://sketchfab.com/3d-models/toyota-hiace-microbus-port-said-al-5000-line-59dcb878d0a540f59bafd7d48eb8bea0 (the danfo: repainted in danfo yellow with the black bands, decimated, by tools/blender/danfo.py)
+- Draco geometry decoder (public/draco): from three.js (Apache-2.0, Google Draco).
