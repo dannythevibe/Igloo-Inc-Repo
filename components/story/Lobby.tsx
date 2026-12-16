@@ -3,12 +3,13 @@ import { useFrame } from "@react-three/fiber";
 import { Clone, RoundedBox, useGLTF, useTexture } from "@react-three/drei";
 import { Warm } from "./WarmGroup";
 import * as THREE from "three";
+import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
+import { insideLobby, ProbeCapture, useProbe } from "./Probe";
 import { LIFT, PLAN } from "./timeline";
 import { viewer } from "./store";
 import { radialTexture } from "./textures";
 import { DirectoryBoard, goTo } from "./Reception";
-import { FloorMaterial } from "./FloorMaterial";
-import { Person } from "./People";
+import { Person, Stroller } from "./People";
 import { Repeat } from "./Repeat";
 import { LobbyDetails } from "./Details";
 
@@ -120,6 +121,50 @@ function Sofa({ position, rotation = 0, color = "#cbc4b8" }: { position: [number
   );
 }
 
+
+/** Where the lobby's reflection probe sits, and the room it's projected onto. */
+const PROBE = { at: [0, 1.8, -5] as THREE.Vector3Tuple, min: [L.x0, 0, L.z0] as THREE.Vector3Tuple, max: [L.x1, L.h, L.z1] as THREE.Vector3Tuple };
+
+/**
+ * Polished stone in large format tiles: fine joints every 1.2 m, a slight
+ * shift in tone from slab to slab, and the floor darkening where it meets the
+ * walls and the desk (contact shadow the lights alone don't give).
+ */
+function stoneFloor<T extends THREE.MeshStandardMaterial>(mat: T): T {
+  mat.onBeforeCompile = (sh) => {
+    sh.vertexShader = sh.vertexShader
+      .replace("#include <common>", "#include <common>\nvarying vec3 vFloorW;")
+      .replace("#include <worldpos_vertex>", "#include <worldpos_vertex>\nvFloorW = (modelMatrix * vec4(transformed, 1.0)).xyz;");
+    sh.fragmentShader = sh.fragmentShader
+      .replace("#include <common>", `#include <common>
+        varying vec3 vFloorW;
+        float fHash(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+        float boxDist(vec2 p, vec2 c, vec2 h){ vec2 d = abs(p - c) - h; return length(max(d, 0.0)) + min(max(d.x, d.y), 0.0); }`)
+      .replace(
+        "#include <roughnessmap_fragment>",
+        `#include <roughnessmap_fragment>
+        {
+          vec2 p = vFloorW.xz;
+          vec2 cell = floor(p / 1.2);
+          vec2 f = fract(p / 1.2);
+          float aa = fwidth(p.x / 1.2) * 1.5;
+          float joint = 1.0 - smoothstep(0.0, 0.006 + aa, min(min(f.x, 1.0 - f.x), min(f.y, 1.0 - f.y)));
+          diffuseColor.rgb *= mix(0.94, 1.05, fHash(cell));
+          diffuseColor.rgb *= 1.0 - 0.45 * joint;
+          roughnessFactor = mix(roughnessFactor, 0.6, joint);
+          // contact: the room's walls, the desk, the two stone pillars
+          float dw = min(min(p.x - ${L.x0.toFixed(2)}, ${L.x1.toFixed(2)} - p.x), p.y - ${L.z0.toFixed(2)});
+          float dd = boxDist(p, vec2(${DESK.x.toFixed(2)}, ${DESK.z.toFixed(2)}), vec2(4.1, 0.55));
+          float dp = min(boxDist(p, vec2(-9.8, ${(L.z0 + 0.7).toFixed(2)}), vec2(0.8, 0.7)), boxDist(p, vec2(9.8, ${(L.z0 + 0.7).toFixed(2)}), vec2(0.8, 0.7)));
+          float contact = min(dw, min(dd, dp));
+          diffuseColor.rgb *= mix(0.55, 1.0, smoothstep(0.0, 1.1, contact));
+        }`,
+      );
+  };
+  mat.customProgramCacheKey = () => "tos-lobby-floor";
+  return mat;
+}
+
 export function Lobby() {
   // the marble is pre-baked (see marbleTexture in textures.ts): painting it in code on
   // arrival cost seconds of main-thread time right as the lobby came in
@@ -135,23 +180,25 @@ export function Lobby() {
     return { floorTex: prep(marble.floor, 9, 3.5), stoneTex: prep(marble.stone, 0.6, 1.4), topTex: prep(marble.top, 1, 1) };
   }, [marble]);
 
+  // the room's own reflections (Probe.tsx): captured when the visitor walks in, box-projected on the room
+  const probe = useProbe(PROBE.at, PROBE.min, PROBE.max);
   const m = useMemo(
     () => ({
-      floor: new THREE.MeshStandardMaterial({ map: floorTex, color: "#a59e92", roughness: 0.18, metalness: 0.05, envMapIntensity: 0.22 }),
+      floor: probe.use(stoneFloor(new THREE.MeshStandardMaterial({ map: floorTex, color: "#9d968b", roughness: 0.1, metalness: 0.0 })), 1.15),
       wall: new THREE.MeshStandardMaterial({ color: "#bdb6aa", roughness: 0.9, envMapIntensity: 0.15 }),
       ceiling: new THREE.MeshStandardMaterial({ color: "#c9c3b8", roughness: 0.95, envMapIntensity: 0.15, side: THREE.DoubleSide }),
-      stone: new THREE.MeshStandardMaterial({ map: stoneTex, roughness: 0.35, envMapIntensity: 0.5 }),
-      wood: new THREE.MeshStandardMaterial({ color: "#5a3a26", roughness: 0.55, envMapIntensity: 0.4 }),
-      woodDark: new THREE.MeshStandardMaterial({ color: "#3d271a", roughness: 0.6, envMapIntensity: 0.3 }),
-      top: new THREE.MeshStandardMaterial({ map: topTex, roughness: 0.12, envMapIntensity: 0.6 }),
-      black: new THREE.MeshStandardMaterial({ color: "#0d0d0e", roughness: 0.25, metalness: 0.3 }),
+      stone: probe.use(new THREE.MeshStandardMaterial({ map: stoneTex, roughness: 0.28 }), 0.8),
+      wood: probe.use(new THREE.MeshStandardMaterial({ color: "#5a3a26", roughness: 0.5 }), 0.45),
+      woodDark: probe.use(new THREE.MeshStandardMaterial({ color: "#3d271a", roughness: 0.55 }), 0.35),
+      top: probe.use(new THREE.MeshStandardMaterial({ map: topTex, roughness: 0.08 }), 1.0),
+      black: probe.use(new THREE.MeshStandardMaterial({ color: "#0d0d0e", roughness: 0.12, metalness: 0.3 }), 1.0),
       glow: new THREE.MeshBasicMaterial({ color: new THREE.Color(4.5, 3.2, 1.8) }),
       down: new THREE.MeshBasicMaterial({ color: new THREE.Color(4, 3.7, 3.2) }),
       rug: new THREE.MeshStandardMaterial({ color: "#8a8174", roughness: 1 }),
       pool: new THREE.MeshBasicMaterial({ map: radialTexture(), color: new THREE.Color(0.32, 0.25, 0.16), transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, fog: false }),
-      table: new THREE.MeshStandardMaterial({ color: "#2b2a28", roughness: 0.3, metalness: 0.2 }),
+      table: probe.use(new THREE.MeshStandardMaterial({ color: "#2b2a28", roughness: 0.2, metalness: 0.2 }), 0.9),
     }),
-    [floorTex, stoneTex, topTex],
+    [floorTex, stoneTex, topTex, probe],
   );
 
   const downlights = useMemo(() => {
@@ -162,6 +209,12 @@ export function Lobby() {
   }, []);
 
   const downGeo = useMemo(() => new THREE.CircleGeometry(0.09, 16), []);
+  const beams = useMemo(() => {
+    const parts: THREE.BufferGeometry[] = [];
+    for (let x = L.x0 + 4.5; x < L.x1 - 1; x += 4.5) parts.push(new THREE.BoxGeometry(0.55, 0.7, L.z1 - L.z0).translate(x, L.h - 0.35, (L.z0 + L.z1) / 2));
+    parts.push(new THREE.BoxGeometry(L.x1 - L.x0, 0.7, 0.55).translate((L.x0 + L.x1) / 2, L.h - 0.35, -5.5));
+    return mergeGeometries(parts.map((g) => g.toNonIndexed()))!;
+  }, []);
   const poolGeo = useMemo(() => new THREE.PlaneGeometry(2.4, 2.4), []);
   const poolSpots = useMemo(() => downlights.filter((p) => p[1] < 5).map((p) => [p[0], 0.02, p[2]] as [number, number, number]), [downlights]);
   const lobby = useRef<THREE.Group>(null);
@@ -174,10 +227,10 @@ export function Lobby() {
   return (
     <group ref={lobby}>
       {/* floor, ceiling, walls */}
-      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[(L.x0 + L.x1) / 2, 0.01, (L.z0 + L.z1) / 2]} receiveShadow>
+      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[(L.x0 + L.x1) / 2, 0.01, (L.z0 + L.z1) / 2]} material={m.floor} receiveShadow>
         <planeGeometry args={[L.x1 - L.x0, L.z1 - L.z0]} />
-        <FloorMaterial color="#a59e92" map={floorTex} mirror={0.28} />
       </mesh>
+      <ProbeCapture probe={probe} center={PROBE.at} when={insideLobby} />
       {/* pools of light on the marble under the reception downlights, and a wash on the slat wall */}
       <Repeat count={poolSpots.length} at={(i) => poolSpots[i]} rotX={-Math.PI / 2} geometry={poolGeo} material={m.pool} />
       <mesh position={[0, 2.3, L.z0 + 0.32]} material={m.pool}>
@@ -242,6 +295,12 @@ export function Lobby() {
         <boxGeometry args={[22, 0.5, 0.06]} />
       </mesh>
       <Repeat count={downlights.length} at={(i) => downlights[i]} rotX={Math.PI / 2} geometry={downGeo} material={m.down} />
+      {/* a warm cove line along the dropped ceiling's edge */}
+      <mesh position={[0, DROP - 0.01, -5.47]} material={m.glow}>
+        <boxGeometry args={[22, 0.025, 0.03]} />
+      </mesh>
+      {/* the atrium's structure: deep concrete beams across the high ceiling, one draw */}
+      <mesh geometry={beams} material={m.ceiling} castShadow />
 
       {/* feature wall: wood slats with a glowing inset frame */}
       <mesh position={[0, DROP / 2, L.z0 + 0.06]} material={m.woodDark}>
@@ -318,6 +377,13 @@ export function Lobby() {
         <group position={[10.5, 0, -1.8]} rotation={[0, -2.2, 0]}>
           <Person avatar="male_adult_08" motion="m_cell_phone_talk_01" />
         </group>
+        {/* security by the lifts */}
+        <group position={[15.6, 0, -1.2]} rotation={[0, -Math.PI / 2 - 0.25, 0]}>
+          <Person avatar="male_adult_14" motion="m_idle_neutral_01" badge={{ name: "Tunde", role: "Security" }} />
+        </group>
+        {/* people crossing the lobby: in from the doors towards the gallery, and over to the lifts */}
+        <Stroller avatar="female_adult_09" motion="f_walk_neutral_01" path={[[-3, -0.6], [-17, -1.4], [-31, -1.0], [-17, -0.4]]} speed={1.1} phase={0.2} height={1.66} />
+        <Stroller avatar="male_adult_03" motion="m_walk_neutral_01" path={[[4, -1.0], [13.5, -3.6], [6, -4.2], [2.5, -2.0]]} speed={1.15} phase={0.55} />
         </Warm>
       </Suspense>
       <Plant x={-11.4} z={L.z0 + 1.2} />
