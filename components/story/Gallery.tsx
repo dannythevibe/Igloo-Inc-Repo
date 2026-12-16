@@ -18,6 +18,10 @@ import { artUrl, fit, labelAtlas, NICHE_WORKS, prepArt, READING, readingPlaque, 
 import { Q } from "./quality";
 import { scrollToUnit, viewer } from "./store";
 import { theme } from "./theme";
+import { dumpRoom, useApplyRoomAO, useRoomAO } from "./bakedAO";
+
+/** ?dumpgallery: hand the hall's triangles to tools/blender/room_ao.py instead of loading the bake. */
+const DUMP = typeof window !== "undefined" && location.search.includes("dumpgallery");
 
 /**
  * The gallery wing: a long, tall concrete hall. Smooth board-marked walls, a
@@ -182,11 +186,10 @@ function worldVarying(sh: { vertexShader: string; fragmentShader: string }) {
 /**
  * Polished, power-trowelled concrete: cloudy trowel marks and aggregate in two
  * scales of noise, saw-cut control joints every 3 m, the gloss breaking up a
- * little where the trowel went over it, and the floor darkening where it runs
- * into the walls, the niche block and under the benches.
+ * little where the trowel went over it. (Contact shadow comes from the Blender
+ * bake, see bakedAO.ts.)
  */
 function concreteFloor<T extends THREE.MeshStandardMaterial>(mat: T): T {
-  const benches = BENCHES.map((x) => `gBox(p, vec2(${f2(x)}, ${f2(G.axisZ)}), vec2(2.5, 0.8))`);
   mat.onBeforeCompile = (sh) => {
     worldVarying(sh);
     sh.fragmentShader = sh.fragmentShader.replace(
@@ -207,10 +210,6 @@ function concreteFloor<T extends THREE.MeshStandardMaterial>(mat: T): T {
         cuts *= 1.0 - smoothstep(0.003, 0.009, max(aa.x, aa.y));
         float cut = max(cuts.x, cuts.y);
         diffuseColor.rgb *= 1.0 - 0.32 * cut;
-        // contact with the walls, the niche block and the benches
-        float dw = min(min(p.y - ${f2(G.z0)}, ${f2(G.z1)} - p.y), min(p.x - ${f2(G.x0 + NICHE_DEPTH)}, ${f2(G.x1)} - p.x));
-        float db = min(min(${benches[0]}, ${benches[1]}), ${benches[2]});
-        diffuseColor.rgb *= mix(0.5, 1.0, smoothstep(0.0, 1.3, dw)) * mix(0.6, 1.0, smoothstep(-0.1, 0.7, db));
       }`,
     );
   };
@@ -218,11 +217,7 @@ function concreteFloor<T extends THREE.MeshStandardMaterial>(mat: T): T {
   return mat;
 }
 
-/**
- * Concrete walls meeting the floor and each other: darker in the last metre
- * and a half above the floor and in the corners, the occlusion the room's
- * lights don't cast, plus slow tonal drift across the pours.
- */
+/** Concrete walls: slow tonal drift across the pours (occlusion is baked, see bakedAO.ts). */
 function concreteWall<T extends THREE.MeshStandardMaterial>(mat: T, key: string): T {
   mat.onBeforeCompile = (sh) => {
     worldVarying(sh);
@@ -230,13 +225,8 @@ function concreteWall<T extends THREE.MeshStandardMaterial>(mat: T, key: string)
       "#include <map_fragment>",
       `#include <map_fragment>
       {
-        float floorAO = mix(0.62, 1.0, smoothstep(0.0, 1.6, vGalW.y));
-        // on a wall one of these is ~0; the other is how far along it the corner is
-        float dx = min(vGalW.x - ${f2(G.x0)}, ${f2(G.x1)} - vGalW.x);
-        float dz = min(vGalW.z - ${f2(G.z0)}, ${f2(G.z1)} - vGalW.z);
-        float cornerAO = mix(0.72, 1.0, smoothstep(0.0, 1.5, max(dx, dz)));
         float pour = mix(0.93, 1.05, gNoise(vec2(vGalW.x + vGalW.z, vGalW.y) * 0.22));
-        diffuseColor.rgb *= floorAO * cornerAO * pour;
+        diffuseColor.rgb *= pour;
       }`,
     );
   };
@@ -546,6 +536,10 @@ export function Gallery() {
     map: `/assets/textures/concrete_wall_008_diff_${Q.texRes}.webp`,
     normalMap: `/assets/textures/concrete_wall_008_nor_${Q.texRes}.webp`,
   });
+  // occlusion baked in Blender from the hall's real geometry (tools/blender/room_ao.py),
+  // loaded with the wall textures so the materials compile once, with it
+  // eslint-disable-next-line react-hooks/rules-of-hooks
+  const ao = DUMP ? null : useRoomAO("gallery", "gallery");
   // the hall's own reflections (Probe.tsx), captured as the visitor walks in
   const probe = useProbe(PROBE.at, PROBE.min, PROBE.max, 256);
   const mats = useMemo(() => {
@@ -586,6 +580,13 @@ export function Gallery() {
       stone: probe.use(new THREE.MeshStandardMaterial({ color: "#3b3a38", roughness: 0.4 }), 0.6),
     };
   }, [wallTex, probe]);
+  useMemo(() => {
+    if (!ao) return;
+    for (const m of [mats.longWall, mats.endWall, mats.ceiling, mats.floor, mats.niche, mats.bench, mats.benchBase]) {
+      m.aoMap = ao.tex;
+      m.aoMapIntensity = 1;
+    }
+  }, [ao, mats]);
   const frame = useMemo(() => ({ gilt: mats.gilt, liner: mats.liner }), [mats]);
 
   const len = G.x1 - G.x0;
@@ -716,6 +717,11 @@ export function Gallery() {
   );
 
   const group = useRef<THREE.Group>(null);
+  useApplyRoomAO(group, ao ?? { uv: {} });
+  useLayoutEffect(() => {
+    if (!DUMP) return;
+    (window as unknown as { __dumpGallery: () => unknown }).__dumpGallery = () => group.current && dumpRoom(group.current);
+  }, []);
   const lastNight = useRef(-1);
   useFrame(() => {
     // not drawn from upstairs: the corridor floor sits right above it
@@ -741,36 +747,36 @@ export function Gallery() {
   return (
     <group ref={group}>
       {/* floor */}
-      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[cx, 0.011, G.axisZ]} material={mats.floor} receiveShadow>
+      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[cx, 0.011, G.axisZ]} material={mats.floor} receiveShadow userData={{ bake: "floor" }}>
         <planeGeometry args={[len, width]} />
       </mesh>
       <ProbeCapture probe={probe} center={PROBE.at} when={inGallery} />
       {/* left wall (clerestory glass above it), right wall */}
-      <mesh position={[cx, LEFT_TOP / 2, G.z1]} rotation={[0, Math.PI, 0]} material={mats.longWall} receiveShadow castShadow>
+      <mesh position={[cx, LEFT_TOP / 2, G.z1]} rotation={[0, Math.PI, 0]} material={mats.longWall} receiveShadow castShadow userData={{ bake: "wallL" }}>
         <planeGeometry args={[len, LEFT_TOP]} />
       </mesh>
-      <mesh position={[cx, RIGHT_TOP / 2, G.z0]} material={mats.longWall} receiveShadow castShadow>
+      <mesh position={[cx, RIGHT_TOP / 2, G.z0]} material={mats.longWall} receiveShadow castShadow userData={{ bake: "wallR" }}>
         <planeGeometry args={[len, RIGHT_TOP]} />
       </mesh>
       <mesh geometry={geo.joints} material={mats.groove} />
       <Repeat count={geo.ties.length} at={(i) => geo.ties[i]} rotY={Math.PI} geometry={geo.tie} material={mats.tie} />
       <Repeat count={geo.tiesR.length} at={(i) => geo.tiesR[i]} geometry={geo.tie} material={mats.tie} />
       {/* clerestory: bright sky through a band of glass with mullions */}
-      <mesh position={[cx, LEFT_TOP + 1.25, G.z1 + 0.3]} rotation={[0, Math.PI, 0]} material={mats.sky}>
+      <mesh position={[cx, LEFT_TOP + 1.25, G.z1 + 0.3]} rotation={[0, Math.PI, 0]} material={mats.sky} userData={{ noOcclude: true }}>
         <planeGeometry args={[len, 2.5]} />
       </mesh>
       <Repeat count={Math.floor(len / 3.2)} at={(i) => [G.x1 - 1.6 - i * 3.2, LEFT_TOP + 1.25, G.z1 + 0.2]} geometry={geo.mullion} material={mats.mullionInst} />
       <mesh geometry={geo.clere} material={mats.mullion} />
       {/* faceted concrete ceiling folding up to a deep skylight in every bay */}
-      <mesh geometry={geo.ceiling} material={mats.ceiling} receiveShadow />
-      <mesh geometry={geo.well} material={mats.ceiling} />
-      <mesh geometry={geo.glass} material={mats.sky} />
+      <mesh geometry={geo.ceiling} material={mats.ceiling} receiveShadow userData={{ bake: "ceiling" }} />
+      <mesh geometry={geo.well} material={mats.ceiling} userData={{ bake: "well" }} />
+      <mesh geometry={geo.glass} material={mats.sky} userData={{ noOcclude: true }} />
       <mesh geometry={geo.bars} material={mats.mullion} />
       <mesh geometry={geo.pinsCan} material={mats.mullion} />
-      <mesh geometry={geo.pinsLit} material={mats.down} />
+      <mesh geometry={geo.pinsLit} material={mats.down} userData={{ noOcclude: true }} />
 
       {/* the near end: the wall onto the lobby with its framed portal and open glass doors */}
-      <mesh geometry={geo.nearWall} position={[G.x1, 0, G.axisZ]} rotation={[0, -Math.PI / 2, 0]} material={mats.endWall} />
+      <mesh geometry={geo.nearWall} position={[G.x1, 0, G.axisZ]} rotation={[0, -Math.PI / 2, 0]} material={mats.endWall} userData={{ bake: "nearWall" }} />
       <mesh geometry={geo.portal} material={mats.bronze} castShadow />
       <mesh geometry={geo.portalSlot} material={mats.nicheGlow} />
       <mesh geometry={geo.threshold} material={mats.stone} />
@@ -779,9 +785,9 @@ export function Gallery() {
       <mesh geometry={geo.pulls} material={mats.steel} />
 
       {/* the far end: a solid wall with a deep, warmly lit niche of small works (see Collection) */}
-      <mesh geometry={geo.farWall} position={[G.x0, 0, G.axisZ]} rotation={[0, Math.PI / 2, 0]} material={mats.endWall} />
-      <mesh geometry={geo.nicheLit} material={mats.niche} />
-      <mesh geometry={geo.block} material={mats.endWall} castShadow receiveShadow />
+      <mesh geometry={geo.farWall} position={[G.x0, 0, G.axisZ]} rotation={[0, Math.PI / 2, 0]} material={mats.endWall} userData={{ bake: "farWall" }} />
+      <mesh geometry={geo.nicheLit} material={mats.niche} userData={{ bake: "niche" }} />
+      <mesh geometry={geo.block} material={mats.endWall} castShadow receiveShadow userData={{ bake: "block" }} />
       <mesh geometry={geo.nicheGlow} material={mats.nicheGlow} />
 
       {/* sunlight falling through the clerestory onto the floor and the right wall */}
@@ -799,8 +805,8 @@ export function Gallery() {
       {/* low dark stone benches down the middle: a slab floating on a shadowed base */}
       {BENCHES.map((x) => (
         <group key={x} position={[x, 0, G.axisZ]}>
-          <mesh geometry={geo.bench} material={mats.bench} castShadow receiveShadow />
-          <mesh geometry={geo.benchBase} material={mats.benchBase} />
+          <mesh geometry={geo.bench} material={mats.bench} castShadow receiveShadow userData={{ bake: `bench${x}` }} />
+          <mesh geometry={geo.benchBase} material={mats.benchBase} userData={{ bake: `benchBase${x}` }} />
         </group>
       ))}
 

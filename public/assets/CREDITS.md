@@ -51,3 +51,6 @@ All other textures are drawn in code at runtime.
 
 - `lab/lab-ao.webp` + `lab/lab-ao.json`: ambient occlusion for the lab's concrete, baked in Blender (`tools/blender/lab_ao.py`) from the site's own geometry.
 - `lab/lab-letters.glb`: the lettering, extruded in Blender (`tools/blender/letters.py`) from its built-in font.
+
+## Gallery (public/assets/gallery)
+- gallery-ao.webp / gallery-ao.json: ambient occlusion baked in Blender Cycles from the hall's own geometry (tools/blender/room_ao.py). Original work.
