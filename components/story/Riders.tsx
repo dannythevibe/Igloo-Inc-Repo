@@ -26,7 +26,8 @@ export const SEATS: Record<Kind, { at: [number, number][]; head: number; full?: 
     at: [[1.55, -0.48], [1.55, 0.05], [1.55, 0.5], [0.72, -0.55], [0.72, 0.55], [-0.08, 0.0], [-0.88, -0.55], [-0.88, 0.55], [-1.68, 0.0]],
     head: 1.98,
   },
-  keke: { at: [[0.62, 0], [-0.72, -0.4], [-0.72, 0.02], [-0.72, 0.42]], head: 1.68, full: true },
+  // the real keke (a Bajaj): the driver on his saddle behind the handlebar, three across the bench behind
+  keke: { at: [[0.26, 0], [-0.36, -0.4], [-0.36, 0.02], [-0.36, 0.42]], head: 1.6, full: true },
 };
 
 type Part = { geo: THREE.BufferGeometry; mat: THREE.Material };

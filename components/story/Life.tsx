@@ -50,11 +50,11 @@ const merge = (parts: THREE.BufferGeometry[]) => {
 
 // ══ TRAFFIC ═══════════════════════════════════════════════════════════════════
 
-/** Vehicles modelled in Blender (tools/blender/vehicles.py): AO baked into vertex colours. Only the
- * keke now: every car, SUV and danfo on the road is a real model (below). */
-const MODELLED = ["keke"] as const;
+/** Vehicles modelled in Blender (tools/blender/vehicles.py): AO baked into vertex colours. None any
+ * more: every car, SUV, danfo and keke on the road is a real model (below); kept for a vehicle without one. */
+const MODELLED = [] as const;
 const VEH = (k: string) => `/assets/vehicles/${k}.glb`;
-[...MODELLED, "wheel"].forEach((k) => useGLTF.preload(VEH(k)));
+MODELLED.forEach((k) => useGLTF.preload(VEH(k)));
 
 /**
  * Real cars: high-detail CC-BY models of the cars Lagos actually drives (see
@@ -62,17 +62,19 @@ const VEH = (k: string) => `/assets/vehicles/${k}.glb`;
  * decimated, one baked atlas (colour with occlusion, a paint mask in its alpha,
  * roughness and metalness), separate glass, and a wheel that spins.
  */
-const REAL = ["camry", "corolla", "highlander", "landcruiser", "danfo"] as const;
+const REAL = ["camry", "corolla", "highlander", "landcruiser", "danfo", "keke"] as const;
 type RealModel = (typeof REAL)[number];
 /** The saloon cars that take turns on the road. */
 const SALOONS: RealModel[] = ["camry", "corolla"];
 /** And the SUVs: a Highlander, and the Land Cruiser every Lagos big man drives. */
 const SUVS: RealModel[] = ["highlander", "landcruiser"];
 /** Models whose wheels were separated (and spin); the danfo's are part of its shell. */
-const SPINS: Record<RealModel, boolean> = { camry: true, corolla: true, highlander: true, landcruiser: true, danfo: false };
+const SPINS: Record<RealModel, boolean> = { camry: true, corolla: true, highlander: true, landcruiser: true, danfo: false, keke: false };
 const REAL_URL = (m: string, f: string) => `/assets/vehicles/real/${m}${f}`;
 /** Geometry is Draco-compressed; the decoder is served from the site itself (no CDN), for every loader that shares it. */
 const DRACO = "/draco/";
+/** The Nescafé truck's body: "Food Truck" by sandrafaki (CC-BY), rebuilt by tools/blender/prop_rebuild.py. */
+const TRUCK_URL = "/assets/props/foodtruck.glb";
 useGLTF.setDecoderPath(DRACO);
 REAL.forEach((m) => useGLTF.preload(REAL_URL(m, ".glb"), DRACO));
 type RealInfo = { wheel: { r: number; at: [number, number, number][] } | null; size: [number, number, number] };
@@ -161,9 +163,10 @@ const FLEET: Car[] = (() => {
   for (const lane of [0, 1]) {
     for (let i = 0; i < 10; i++) {
       const kind = kinds[(i + lane * 3) % kinds.length];
-      const color = kind === "danfo" ? "#f2b705" : kind === "keke" ? "#f6c21c" : paints[Math.floor(r() * paints.length)];
+      // kekes: the same yellow, faded differently by the sun on each
+      const color = kind === "danfo" ? "#f2b705" : kind === "keke" ? ["#f6c21c", "#efb40e", "#f4ca3a", "#e8ad12"][Math.floor(r() * 4)] : paints[Math.floor(r() * paints.length)];
       // every one a real model: Camrys and Corollas, Highlanders and Land Cruisers, alternating
-      const model: RealModel | undefined = kind === "sedan" ? SALOONS[saloon++ % SALOONS.length] : kind === "suv" ? SUVS[suv++ % SUVS.length] : kind === "danfo" ? "danfo" : undefined;
+      const model: RealModel | undefined = kind === "sedan" ? SALOONS[saloon++ % SALOONS.length] : kind === "suv" ? SUVS[suv++ % SUVS.length] : kind === "danfo" ? "danfo" : kind === "keke" ? "keke" : undefined;
       out.push({ kind, color, lane, x0: -SPAN + (i + 0.2 + r() * 0.5) * ((2 * SPAN) / 10), wob: r() * 6.28, model });
     }
   }
@@ -204,10 +207,6 @@ export function Traffic() {
   // a stand-in object per vehicle: where it is this frame (the riders read these too)
   const cars = useRef<(THREE.Group | null)[]>(FLEET.map(() => new THREE.Group()));
 
-  const glbs = {
-    keke: useGLTF(VEH("keke")).scene,
-    wheel: useGLTF(VEH("wheel")).scene,
-  };
   const realGltf = useGLTF(REAL.map((m) => REAL_URL(m, ".glb")), DRACO);
   const realInfo = useLoader(THREE.FileLoader, REAL.map((m) => REAL_URL(m, ".json"))) as string[];
   // body colour + roughness/metal for every model; the wheels' own pair where the wheels spin
@@ -252,7 +251,7 @@ export function Traffic() {
   const lenOf = (c: Car) => (c.model ? real[c.model].info.size[0] : bodies[c.kind].len);
   const widOf = (c: Car) => (c.model ? real[c.model].info.size[1] : bodies[c.kind].wid);
 
-  const modelled = useMemo(() => ({ keke: byMaterial(glbs.keke), wheel: byMaterial(glbs.wheel) }), [glbs.keke, glbs.wheel]);
+  const modelled = useMemo(() => ({}) as Record<string, Map<string, THREE.BufferGeometry>>, []);
 
   // the same looks, reading the baked occlusion from the vertex colours
   const baked = useMemo(() => {
@@ -371,7 +370,7 @@ export function Traffic() {
   );
   const wheelMeshes = useMemo(
     () =>
-      [...modelled.wheel.entries()].map(([name, geo]) => {
+      [...(modelled.wheel?.entries() ?? [])].map(([name, geo]) => {
         const im = new THREE.InstancedMesh(geo, baked[name] ?? baked.Trim, wheelList.length);
         im.frustumCulled = false;
         im.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
@@ -403,7 +402,8 @@ export function Traffic() {
     FLEET.forEach((c, i) => {
       const g = cars.current[i]!;
       const lane = LANES[c.lane];
-      const speed = lane.speed * (c.kind === "keke" ? 0.82 : 1);
+      // everyone in a lane keeps its pace (a slower keke would be driven straight through)
+      const speed = lane.speed;
       // travel with a little ebb and flow, wrapped round the loop
       const d = (t - start.current) * speed + Math.sin(t * 0.21 + c.wob) * 3;
       const raw = c.x0 + lane.dir * d;
@@ -1122,7 +1122,11 @@ export function Roadside() {
   // the POS stand and the coffee truck: their names in their colours, drawn as plain signwriting
   const posSign = useMemo(() => signTexture([["Moniepoint", "#ffffff"], ["POS · Transfers · Withdrawals · Airtime", "#cfe0ff"]], "#0357ee"), []);
   const posBanner = useMemo(() => bannerTexture("Moniepoint", "#0357ee"), []);
-  const cafeSign = useMemo(() => signTexture([["NESCAFÉ", "#ffffff"], ["Hot coffee · Iced · Frappé", "#ffd9d0"]], "#c8102e"), []);
+  const cafeMark = useMemo(() => wordmarkTexture(true), []);
+  const cafeLong = useMemo(() => wordmarkTexture(false), []);
+  const galley = useMemo(galleyTexture, []);
+  // the coffee truck itself: a real step van (CC-BY, see CREDITS.md), parked with its hatch open
+  const truck = useGLTF(TRUCK_URL, DRACO).scene;
   const cafeMenu = useMemo(() => menuTexture(), []);
   const mats = useMemo(
     () => ({
@@ -1138,32 +1142,39 @@ export function Roadside() {
       glass: new THREE.MeshPhysicalMaterial({ color: "#22303a", metalness: 0.2, roughness: 0.05, envMapIntensity: 2 }),
       posSign: new THREE.MeshStandardMaterial({ map: posSign, emissive: "#ffffff", emissiveMap: posSign, emissiveIntensity: 0.15, side: THREE.DoubleSide }),
       posBanner: new THREE.MeshStandardMaterial({ map: posBanner, side: THREE.DoubleSide, roughness: 0.8 }),
-      cafeSign: new THREE.MeshStandardMaterial({ map: cafeSign, emissive: "#ffffff", emissiveMap: cafeSign, emissiveIntensity: 0.15 }),
+      cafeSign: new THREE.MeshStandardMaterial({ map: cafeMark, transparent: true, roughness: 0.5, emissive: "#ffffff", emissiveMap: cafeMark, emissiveIntensity: 0.05, polygonOffset: true, polygonOffsetFactor: -2 }),
+      cafeLong: new THREE.MeshStandardMaterial({ map: cafeLong, transparent: true, roughness: 0.5, emissive: "#ffffff", emissiveMap: cafeLong, emissiveIntensity: 0.05, polygonOffset: true, polygonOffsetFactor: -2 }),
       cafeMenu: new THREE.MeshStandardMaterial({ map: cafeMenu, emissive: "#ffffff", emissiveMap: cafeMenu, emissiveIntensity: 0.1 }),
-      hatch: new THREE.MeshStandardMaterial({ color: "#3a2418", emissive: "#ffcf8a", emissiveIntensity: 0.25 }),
+      hatch: new THREE.MeshStandardMaterial({ map: galley, color: "#6a5040", emissive: "#ffffff", emissiveMap: galley, emissiveIntensity: 0.35, polygonOffset: true, polygonOffsetFactor: -2 }),
       bulb: new THREE.MeshBasicMaterial({ color: "#fff1cc", toneMapped: false }),
       halo: new THREE.SpriteMaterial({ map: glow, color: "#ffc47a", transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending, toneMapped: false }),
       pool: new THREE.MeshBasicMaterial({ map: glow, color: "#ffb766", transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending, toneMapped: false }),
       steam: new THREE.SpriteMaterial({ map: glow, color: "#f3efe8", transparent: true, opacity: 0.12, depthWrite: false }),
     }),
-    [glow, posSign, posBanner, cafeSign, cafeMenu],
+    [glow, posSign, posBanner, cafeMark, cafeLong, galley, cafeMenu],
   );
   const umbrellas = useMemo(() => [...parts.stalls.map((s) => umbrella(s.a, s.b)), umbrella("#0357ee", "#f4f6fb")], [parts]);
   const steam = useRef<(THREE.Sprite | null)[]>([]);
   const banner = useRef<THREE.Mesh>(null);
   const flat = useMemo(() => new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), []);
   const PX = -33, TX = 29; // the POS stand, the coffee truck
-  const truckGeo = useMemo(() => ({ box: new RoundedBoxGeometry(4.4, 2.4, 2.2, 3, 0.18), cab: new RoundedBoxGeometry(1.5, 1.6, 2.1, 3, 0.2) }), []);
-  // string lights along the truck's awning
-  const bulbs = useMemo(() => Array.from({ length: 11 }, (_, i) => -2.0 + i * 0.4), []);
+  const truckModel = useMemo(() => {
+    const m = truck.clone(true);
+    m.traverse((o) => {
+      const mesh = o as THREE.Mesh;
+      if (mesh.isMesh) mesh.castShadow = mesh.receiveShadow = true;
+    });
+    return m;
+  }, [truck]);
 
   useFrame(({ clock }) => {
     const n = theme.night;
     const t = clock.elapsedTime;
     mats.posSign.emissiveIntensity = 0.15 + 1.1 * n;
-    mats.cafeSign.emissiveIntensity = 0.2 + 1.2 * n;
+    mats.cafeSign.emissiveIntensity = 0.05 + 0.35 * n;
+    mats.cafeLong.emissiveIntensity = 0.05 + 0.35 * n;
     mats.cafeMenu.emissiveIntensity = 0.1 + 0.8 * n;
-    mats.hatch.emissiveIntensity = 0.25 + 1.6 * n;
+    mats.hatch.emissiveIntensity = 0.35 + 1.4 * n;
     mats.screen.emissiveIntensity = 0.6 + 0.8 * n;
     mats.halo.opacity = 0.75 * n;
     mats.pool.opacity = 0.5 * n;
@@ -1171,7 +1182,8 @@ export function Roadside() {
     steam.current.forEach((sp, i) => {
       if (!sp) return;
       const k = (t * 0.25 + i / 6) % 1;
-      sp.position.set(TX - 1.2 + Math.sin(t * 0.6 + i) * 0.18 + k * 0.5, 3.75 + k * 2.6, Z + 0.4);
+      // from the roof vent over the galley
+      sp.position.set(TX + 2.5 + Math.sin(t * 0.6 + i) * 0.18 + k * 0.5, 2.95 + k * 2.6, Z + 0.4);
       sp.scale.setScalar(0.35 + k * 1.8);
       sp.material.opacity = (1 - k) * 0.22;
     });
@@ -1222,44 +1234,25 @@ export function Roadside() {
         <mesh geometry={flat} material={mats.pool} position={[0, 0.06, -0.6]} scale={[5, 1, 3.5]} />
       </group>
 
-      {/* a coffee truck parked up on the verge, its hatch open to the pavement, a giant mug on the roof */}
+      {/* the coffee truck parked up on the verge, cab to the west, its hatch open to the pavement */}
       <group position={[TX, 0, Z + 0.5]}>
-        <mesh material={mats.red} position={[-0.5, 1.75, 0]} geometry={truckGeo.box} />
-        <mesh material={mats.red} position={[2.35, 1.3, 0]} geometry={truckGeo.cab} />
-        <mesh material={mats.glass} position={[2.62, 1.68, 0]} rotation={[0, 0, -0.32]}><boxGeometry args={[0.04, 0.7, 1.8]} /></mesh>
-        <mesh material={mats.white} position={[-0.5, 0.62, 0]}><boxGeometry args={[4.42, 0.14, 2.22]} /></mesh>
-        <mesh material={mats.dark} position={[0.4, 0.42, 0]}><boxGeometry args={[6.2, 0.22, 2.0]} /></mesh>
-        {[[-1.9, 1.02], [-1.9, -1.02], [2.2, 1.02], [2.2, -1.02]].map(([x, z]) => (
-          <mesh key={`${x}${z}`} material={mats.dark} position={[x, 0.4, z]} rotation={[Math.PI / 2, 0, 0]}><cylinderGeometry args={[0.4, 0.4, 0.26, 18]} /></mesh>
-        ))}
-        {/* the serving hatch on the pavement side, lit from inside, with its awning and counter */}
-        <mesh material={mats.hatch} position={[-0.6, 1.95, -1.105]}><planeGeometry args={[2.6, 1.1]} /></mesh>
-        <mesh material={mats.white} position={[-0.6, 1.36, -1.25]}><boxGeometry args={[2.8, 0.06, 0.34]} /></mesh>
-        <mesh material={mats.red} position={[-0.6, 2.75, -1.55]} rotation={[-0.45, 0, 0]}><boxGeometry args={[3.0, 0.05, 1.0]} /></mesh>
-        {bulbs.map((x) => (
-          <mesh key={x} material={mats.bulb} position={[-0.6 + x * 0.68, 2.52, -1.98]}><sphereGeometry args={[0.035, 6, 4]} /></mesh>
-        ))}
+        <primitive object={truckModel} />
+        {/* the galley through the open hatch, lit from inside */}
+        <mesh material={mats.hatch} position={[0.57, 1.66, 1.112]}><planeGeometry args={[1.78, 0.76]} /></mesh>
         {/* cups waiting on the counter */}
-        {[-1.5, -1.25, -0.2, 0.05, 0.3].map((x) => (
-          <mesh key={x} material={mats.white} position={[x, 1.46, -1.25]}><cylinderGeometry args={[0.045, 0.035, 0.14, 10]} /></mesh>
+        {[-0.2, 0.05, 0.3, 1.0, 1.25].map((x) => (
+          <mesh key={x} material={mats.white} position={[x, 1.1, 1.24]}><cylinderGeometry args={[0.045, 0.035, 0.14, 10]} /></mesh>
         ))}
-        {/* its name, on the side the street sees and on the back */}
-        <mesh material={mats.cafeSign} position={[-0.5, 2.15, 1.112]}><planeGeometry args={[3.6, 0.9]} /></mesh>
-        <mesh material={mats.cafeSign} position={[-2.71, 2.0, 0]} rotation={[0, -Math.PI / 2, 0]}><planeGeometry args={[1.9, 0.48]} /></mesh>
-        {/* the giant mug on the roof, steaming */}
-        <group position={[-1.2, 2.95, 0.3]}>
-          <mesh material={mats.red} position={[0, 0.42, 0]}><cylinderGeometry args={[0.5, 0.42, 0.85, 24]} /></mesh>
-          <mesh material={mats.white} position={[0, 0.56, 0]}><cylinderGeometry args={[0.505, 0.49, 0.14, 24]} /></mesh>
-          <mesh material={mats.dark} position={[0, 0.85, 0]} rotation={[-Math.PI / 2, 0, 0]}><circleGeometry args={[0.46, 24]} /></mesh>
-          <mesh material={mats.red} position={[0.52, 0.42, 0]}><torusGeometry args={[0.2, 0.06, 8, 16, Math.PI]} /></mesh>
-        </group>
+        {/* its name, signwritten on the side the street sees and along the far side */}
+        <mesh material={mats.cafeSign} position={[2.25, 1.72, 1.114]}><planeGeometry args={[1.3, 0.41]} /></mesh>
+        <mesh material={mats.cafeLong} position={[0.6, 1.75, -1.114]} rotation={[0, Math.PI, 0]}><planeGeometry args={[3.6, 1.12]} /></mesh>
         {/* an A-board with the menu */}
-        <group position={[1.4, 0, -2.3]} rotation={[0, 0.3, 0]}>
+        <group position={[-1.6, 0, 2.2]} rotation={[0, Math.PI - 0.3, 0]}>
           <mesh material={mats.cafeMenu} position={[0, 0.55, 0]} rotation={[-0.18, Math.PI, 0]}><planeGeometry args={[0.6, 0.95]} /></mesh>
           <mesh material={mats.dark} position={[0, 0.55, 0.09]} rotation={[0.18, 0, 0]}><boxGeometry args={[0.62, 0.97, 0.02]} /></mesh>
         </group>
-        <sprite material={mats.halo} position={[-0.6, 2.2, -1.6]} scale={4} />
-        <mesh geometry={flat} material={mats.pool} position={[-0.6, 0.06, -2.4]} scale={[7, 1, 4.5]} />
+        <sprite material={mats.halo} position={[0.57, 1.72, 1.2]} scale={[2.2, 1.0, 1]} />
+        <mesh geometry={flat} material={mats.pool} position={[0.57, 0.06, 2.4]} scale={[6, 1, 4]} />
         {Array.from({ length: 6 }, (_, i) => (
           <sprite key={i} ref={(el) => void (steam.current[i] = el)} material={mats.steam.clone()} />
         ))}
@@ -1267,6 +1260,70 @@ export function Roadside() {
       </MergeStatic>
     </group>
   );
+}
+
+/** The Nescafé wordmark as signwriting on the truck's red side: white letters, no panel. */
+function wordmarkTexture(tagline: boolean) {
+  const c = document.createElement("canvas");
+  c.width = 1024;
+  c.height = 320;
+  const ctx = c.getContext("2d")!;
+  ctx.clearRect(0, 0, 1024, 320);
+  ctx.fillStyle = "#ffffff";
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.font = "800 172px Inter, Arial, sans-serif";
+  ctx.fillText("NESCAFÉ", 512, tagline ? 128 : 160);
+  if (tagline) {
+    ctx.font = "600 52px Inter, Arial, sans-serif";
+    ctx.globalAlpha = 0.9;
+    ctx.fillText("Hot coffee · Iced · Frappé", 512, 262);
+  }
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.anisotropy = 8;
+  return t;
+}
+
+/** What you see through the truck's open hatch: a warm-lit galley, shelves of cups, the coffee machine. */
+function galleyTexture() {
+  const c = document.createElement("canvas");
+  c.width = 512;
+  c.height = 256;
+  const ctx = c.getContext("2d")!;
+  const g = ctx.createLinearGradient(0, 0, 0, 256);
+  g.addColorStop(0, "#f3c98e");
+  g.addColorStop(0.55, "#b9763f");
+  g.addColorStop(1, "#4a2a16");
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, 512, 256);
+  // two shelves of cups and tins
+  for (const [y, n] of [[70, 14], [128, 11]] as const) {
+    ctx.fillStyle = "#3b2414";
+    ctx.fillRect(20, y, 300, 7);
+    for (let i = 0; i < n; i++) {
+      ctx.fillStyle = i % 4 === 0 ? "#c8102e" : i % 3 === 0 ? "#2b1a10" : "#f4efe6";
+      ctx.fillRect(28 + i * (280 / n), y - 26, 15, 26);
+    }
+  }
+  // the coffee machine, in Nescafé red, with its steel group heads
+  ctx.fillStyle = "#a90d26";
+  ctx.fillRect(345, 60, 140, 120);
+  ctx.fillStyle = "#d9dde2";
+  ctx.fillRect(360, 120, 30, 16);
+  ctx.fillRect(420, 120, 30, 16);
+  ctx.fillStyle = "#fff6e0";
+  ctx.fillRect(352, 70, 126, 26);
+  // the counter top inside, and someone's shoulder working at it
+  ctx.fillStyle = "#2a1a10";
+  ctx.fillRect(0, 196, 512, 60);
+  ctx.fillStyle = "#1c1410";
+  ctx.beginPath();
+  ctx.ellipse(250, 210, 70, 52, 0, Math.PI, 0);
+  ctx.fill();
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
 }
 
 /** A tall feather flag with a name running up it. */

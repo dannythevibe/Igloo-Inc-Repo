@@ -100,3 +100,123 @@ export function useApplyRoomAO(root: React.RefObject<THREE.Object3D | null>, ao:
     });
   });
 }
+
+// ══ baked light (lightmaps) ═══════════════════════════════════════════════════
+/**
+ * Full lighting baked in Blender (Cycles: every light in the room, bounced, with
+ * the soft shadows under every door and frame), for interiors that are lit only
+ * by their own fittings (no windows, so day and night look the same).
+ *
+ * dumpRoomLight hands Blender the room: receivers (by `userData.bake` id) and
+ * occluders with the colour light bounces off them in, and the light fittings
+ * themselves: any mesh tagged `userData.emit = <strength>` glows in its own
+ * colour. tools/blender/room_light.py bakes the light arriving at every receiver
+ * into one atlas; useRoomLight loads it and lightmapped() puts it on a material.
+ */
+export type LightDump = {
+  receivers: { id: string; albedo: number[]; pos: number[] }[];
+  occluders: { albedo: number[]; pos: number[] }[];
+  emitters: { color: number[]; power: number; pos: number[] }[];
+};
+
+/** The colour light leaves a surface in (linear): its own colour, darkened by its texture (or `userData.albedo`). */
+function albedoOf(mesh: THREE.Mesh) {
+  if (mesh.userData.albedo) return mesh.userData.albedo as number[];
+  const m = (Array.isArray(mesh.material) ? mesh.material[0] : mesh.material) as THREE.MeshStandardMaterial;
+  const c = m.color ? m.color.clone() : new THREE.Color(0.5, 0.5, 0.5);
+  if (m.map) c.multiplyScalar(0.45);
+  // metals hardly scatter diffusely
+  if (m.metalness) c.multiplyScalar(1 - 0.7 * m.metalness);
+  return [c.r, c.g, c.b].map((v) => round(Math.min(0.9, v)));
+}
+
+function emitColour(mesh: THREE.Mesh) {
+  const m = (Array.isArray(mesh.material) ? mesh.material[0] : mesh.material) as THREE.MeshStandardMaterial;
+  const c = (m.emissive && m.emissive.getHex() ? m.emissive : m.color).clone();
+  const k = Math.max(c.r, c.g, c.b) || 1;
+  return [c.r / k, c.g / k, c.b / k].map(round);
+}
+
+export function dumpRoomLight(root: THREE.Object3D): LightDump {
+  root.updateMatrixWorld(true);
+  const out: LightDump = { receivers: [], occluders: [], emitters: [] };
+  const byAlbedo = new Map<string, number[]>();
+  const m = new THREE.Matrix4();
+  const w = new THREE.Matrix4();
+  root.traverseVisible((o) => {
+    const mesh = o as THREE.Mesh;
+    if (!mesh.isMesh || !mesh.geometry?.attributes.position) return;
+    const tris = (into: number[]) => {
+      const inst = mesh as THREE.InstancedMesh;
+      if (inst.isInstancedMesh)
+        for (let i = 0; i < inst.count; i++) {
+          inst.getMatrixAt(i, m);
+          worldTriangles(mesh, into, w.multiplyMatrices(mesh.matrixWorld, m));
+        }
+      else worldTriangles(mesh, into);
+    };
+    if (mesh.userData.emit) {
+      const pos: number[] = [];
+      tris(pos);
+      out.emitters.push({ color: emitColour(mesh), power: mesh.userData.emit as number, pos });
+      return;
+    }
+    if (mesh.userData.bake) {
+      const pos: number[] = [];
+      worldTriangles(mesh, pos);
+      out.receivers.push({ id: mesh.userData.bake, albedo: albedoOf(mesh), pos });
+      return;
+    }
+    if (!occludes(mesh)) return;
+    const a = albedoOf(mesh);
+    const key = a.join(",");
+    if (!byAlbedo.has(key)) byAlbedo.set(key, []);
+    tris(byAlbedo.get(key)!);
+  });
+  byAlbedo.forEach((pos, key) => out.occluders.push({ albedo: key.split(",").map(Number), pos }));
+  return out;
+}
+
+export type RoomLight = { uv: Record<string, number[]>; tex: THREE.Texture; scale: number };
+
+/** Load a room's light bake: `/assets/<dir>/<name>-light.webp` and `-light.json` ({ scale, uv }). */
+export function useRoomLight(dir: string, name: string): RoomLight {
+  const txt = useLoader(THREE.FileLoader, `/assets/${dir}/${name}-light.json`) as string;
+  const tex = useTexture(`/assets/${dir}/${name}-light.webp`);
+  return useMemo(() => {
+    tex.channel = 1;
+    // stored as the square root of the light (more precision in the shadows): decoded in lightmapped()
+    tex.colorSpace = THREE.NoColorSpace;
+    tex.anisotropy = 8;
+    tex.needsUpdate = true;
+    const j = JSON.parse(txt) as { scale: number; uv: Record<string, number[]> };
+    return { uv: j.uv, tex, scale: j.scale };
+  }, [txt, tex]);
+}
+
+/**
+ * Light a material by the bake alone: the scene's own lights (which follow the
+ * visitor about) and its sky fill are switched off for it, so what's on screen
+ * is the light Blender traced. Reflections (a probe) still add on top.
+ */
+export function lightmapped<T extends THREE.MeshStandardMaterial>(mat: T, light: RoomLight | null, exposure = 1): T {
+  if (!light) return mat;
+  mat.lightMap = light.tex;
+  // the bake gives the light leaving a white surface; three divides by pi for diffuse surfaces
+  mat.lightMapIntensity = light.scale * Math.PI * exposure;
+  const prev = mat.onBeforeCompile;
+  mat.onBeforeCompile = (sh, r) => {
+    prev?.call(mat, sh, r);
+    sh.fragmentShader = sh.fragmentShader
+      .replace(
+        "#include <lights_fragment_maps>",
+        // nothing but the baked light reaches the surface diffusely (the texel holds its square root)
+        "irradiance = vec3( 0.0 );\n#ifdef USE_LIGHTMAP\n{ vec3 lmT = texture2D( lightMap, vLightMapUv ).rgb; irradiance += lmT * lmT * lightMapIntensity; }\n#endif\n#undef USE_LIGHTMAP\n#include <lights_fragment_maps>\n#define USE_LIGHTMAP\n#if defined( RE_IndirectSpecular )\niblIrradiance = vec3( 0.0 );\n#endif",
+      )
+      .replace("#include <lights_fragment_end>", "#include <lights_fragment_end>\nreflectedLight.directDiffuse = vec3( 0.0 );\nreflectedLight.directSpecular = vec3( 0.0 );");
+  };
+  const key = mat.customProgramCacheKey.call(mat);
+  mat.customProgramCacheKey = () => `${key}|baked`;
+  mat.needsUpdate = true;
+  return mat;
+}

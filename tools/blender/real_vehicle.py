@@ -42,6 +42,9 @@ def flag(name, default=None):
 PAINT = re.compile(flag("--paint", r"paint|body|carpaint|exterior|coat"), re.I)
 GLASS = re.compile(flag("--glass", r"glass|window|windshield|windscreen|glas"), re.I)
 WHEEL = re.compile(flag("--wheel", r"wheel|tire|tyre|rim|rueda|felge|disk|brake|caliper"), re.I)
+# paint that lives in a texture, not its own material: texels near this colour are paint
+# (linear r,g,b and a tolerance, e.g. "1,0.73,0,0.3" for keke yellow)
+PAINT_COLOR = [float(v) for v in flag("--paint-color", "").split(",")] if flag("--paint-color") else None
 # materials to leave out entirely (a baked ground-shadow card, a showroom floor)
 DROP = re.compile(flag("--drop", r"(?!)"), re.I)
 SIZE = int(flag("--size", "2048"))
@@ -550,10 +553,38 @@ def metal_of(m):
     return s.links[0].from_socket if s.is_linked else float(s.default_value)
 
 
+def texture_paint(m):
+    """For --paint-color: (paint mask, base colour with the paint turned white) as shader sockets, or None."""
+    b = principled(m)
+    if not PAINT_COLOR or b is None or not b.inputs["Base Color"].is_linked or is_glass(m):
+        return None
+    nt = m.node_tree
+    col = b.inputs["Base Color"].links[0].from_socket
+    d = nt.nodes.new("ShaderNodeVectorMath")
+    d.operation = "DISTANCE"
+    nt.links.new(col, d.inputs[0])
+    d.inputs[1].default_value = PAINT_COLOR[:3]
+    r = nt.nodes.new("ShaderNodeMapRange")
+    r.inputs["From Min"].default_value = PAINT_COLOR[3] * 0.6
+    r.inputs["From Max"].default_value = PAINT_COLOR[3]
+    r.inputs["To Min"].default_value = 1.0
+    r.inputs["To Max"].default_value = 0.0
+    nt.links.new(d.outputs["Value"], r.inputs["Value"])
+    mix = nt.nodes.new("ShaderNodeMix")
+    mix.data_type = "RGBA"
+    nt.links.new(r.outputs["Result"], mix.inputs["Factor"])
+    nt.links.new(col, mix.inputs[6])
+    mix.inputs[7].default_value = (0.9, 0.9, 0.9, 1)
+    return r.outputs["Result"], mix.outputs[2]
+
+
 def base_of(m):
     """Base colour as authored (texture or value); paint as white, so each car's colour can go on top."""
     if PAINT.search(m.name) and not is_glass(m):
         return (0.9, 0.9, 0.9, 1)
+    tp = texture_paint(m)
+    if tp:
+        return tp[1]
     b = principled(m)
     if b is None:
         return (0.5, 0.5, 0.5, 1)
@@ -562,6 +593,9 @@ def base_of(m):
 
 
 def paint_of(m):
+    tp = texture_paint(m)
+    if tp:
+        return tp[0]
     return 1.0 if PAINT.search(m.name) and not is_glass(m) else 0.0
 
 

@@ -1,4 +1,4 @@
-import { Suspense, useMemo, useRef } from "react";
+import { Suspense, useEffect, useMemo, useRef } from "react";
 import { useFrame } from "@react-three/fiber";
 import { useTexture } from "@react-three/drei";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
@@ -10,6 +10,12 @@ import { products } from "./content";
 import { MONO, SANS, radialTexture } from "./textures";
 import { Passage } from "./Passage";
 import { artUrl, fit, prepArt } from "./art";
+import { dumpRoomLight, lightmapped, useApplyRoomAO, useRoomLight, type RoomLight } from "./bakedAO";
+import { ProbeCapture, useProbe, type ProbeHandle } from "./Probe";
+
+/** ?dumpcorridor / ?dumpcar: hand the room to Blender for its light bake (tools/blender/room_light.py), unbaked. */
+const DUMP_CORRIDOR = typeof window !== "undefined" && location.search.includes("dumpcorridor");
+const DUMP_CAR = typeof window !== "undefined" && location.search.includes("dumpcar");
 
 /**
  * The way up to the projects: the lift on the lobby's right-hand wall (landing
@@ -132,7 +138,7 @@ function useMats() {
       ceiling: new THREE.MeshStandardMaterial({ color: "#e2ddd5", roughness: 1 }),
       skirting: new THREE.MeshStandardMaterial({ color: "#2a2a2c", roughness: 0.6 }),
       veneer: new THREE.MeshStandardMaterial({ color: "#5b3f2b", roughness: 0.55, metalness: 0.05 }),
-      frost: new THREE.MeshStandardMaterial({ color: "#c9d3dc", emissive: "#ffe2bd", emissiveIntensity: 0.55, roughness: 0.6 }),
+      frost: new THREE.MeshStandardMaterial({ color: "#5d6368", emissive: "#ffe2bd", emissiveIntensity: 0.3, roughness: 0.6 }),
       panel: new THREE.MeshBasicMaterial({ color: new THREE.Color(2.4, 2.25, 2.0) }),
       led: new THREE.MeshBasicMaterial({ color: new THREE.Color(2.6, 2.0, 1.3) }),
       button: new THREE.MeshBasicMaterial({ color: new THREE.Color(2.2, 1.5, 0.7) }),
@@ -142,6 +148,48 @@ function useMats() {
   );
 }
 type Mats = ReturnType<typeof useMats>;
+
+/** Brushed stainless: fine vertical grain, as roughness (the doors catch the light in streaks). */
+function brushedTexture() {
+  const c = document.createElement("canvas");
+  c.width = c.height = 256;
+  const ctx = c.getContext("2d")!;
+  ctx.fillStyle = "#6e6e6e";
+  ctx.fillRect(0, 0, 256, 256);
+  const r = rng(77);
+  for (let i = 0; i < 900; i++) {
+    const v = 70 + r() * 90;
+    ctx.fillStyle = `rgba(${v},${v},${v},${0.25 + r() * 0.35})`;
+    ctx.fillRect(r() * 256, r() * 256 - 40, 0.6 + r() * 1.2, 40 + r() * 220);
+  }
+  const t = new THREE.CanvasTexture(c);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.repeat.set(3, 1);
+  return t;
+}
+
+/** The ground-floor lift lobby's probe: by the lifts, projected onto the lobby out to the lift wall. */
+const LPROBE = {
+  at: [13, 1.7, LIFT.z] as THREE.Vector3Tuple,
+  min: [-34, 0, -14] as THREE.Vector3Tuple,
+  max: [LIFT.wallX, 12, 2] as THREE.Vector3Tuple,
+};
+const nearLifts = (cam: THREE.Camera) => viewer.inside && !viewer.upstairs && cam.position.x > 4 && cam.position.x < LIFT.wallX;
+
+/** The landing as the lobby sees it: brushed steel doors and a bronze portal reflecting the lobby. */
+function useGroundMats(mats: Mats) {
+  const probe = useProbe(LPROBE.at, LPROBE.min, LPROBE.max, 256);
+  const m = useMemo(() => {
+    const brushed = brushedTexture();
+    return {
+      ...mats,
+      steel: probe.use(new THREE.MeshStandardMaterial({ color: "#c4c7cb", metalness: 1, roughness: 1, roughnessMap: brushed, side: THREE.DoubleSide }), 1.0),
+      bronze: probe.use(new THREE.MeshStandardMaterial({ color: "#8a6a42", metalness: 1, roughness: 0.3 }), 1.0),
+      darkSteel: probe.use(new THREE.MeshStandardMaterial({ color: "#2b2e33", metalness: 0.8, roughness: 0.3 }), 0.8),
+    };
+  }, [mats, probe]);
+  return { mats: m, probe };
+}
 
 // ── the landing: portal, sliding doors, call panel, display ──────────────────
 /** Built facing -x (into the lobby / corridor), centred on the door at local z = 0, floor at y = 0. */
@@ -195,9 +243,36 @@ function Landing({ mats, display, open }: { mats: Mats; display: THREE.Texture; 
 }
 
 // ── the car ──────────────────────────────────────────────────────────────────
+/** The car's reflection probe, in the car's own space (the car rides; the probe's box rides with it). */
+const CAR_IN = { x0: CAR_X + 0.08, x1: CAR_X + 0.08 + LIFT.carD, zc: LIFT.z };
+const CARPROBE = {
+  at: [(CAR_IN.x0 + CAR_IN.x1) / 2, 1.45, LIFT.z] as THREE.Vector3Tuple,
+  min: [CAR_IN.x0, 0, LIFT.z - LIFT.carW / 2] as THREE.Vector3Tuple,
+  max: [CAR_IN.x1, LIFT.carH, LIFT.z + LIFT.carW / 2] as THREE.Vector3Tuple,
+};
+/** Photograph the car from inside, at the ground floor (where the probe is). */
+const carAtGround = (cam: THREE.Camera) => viewer.inside && cam.position.x > CAR_X + 0.1 && cam.position.y < EYE + 0.05;
+
 function Car({ mats, display }: { mats: Mats; display: THREE.Texture }) {
   const { doorW: w, doorH: h, carD: d, carW: cw, carH: ch } = LIFT;
   const car = useRef<THREE.Group>(null);
+  const light = DUMP_CAR ? null : useRoomLight("upstairs", "car");
+  const probe = useProbe(CARPROBE.at, CARPROBE.min, CARPROBE.max, 256);
+  // the car's own copies (the landings share the originals): lit by the bake, reflecting the car
+  const cm = useMemo(() => {
+    const R = <T extends THREE.MeshStandardMaterial>(m: T, k: number) => (light ? probe.use(lightmapped(m, light, CAR_EXPOSURE), k, 0) : m);
+    return {
+      wall: R(mats.carWall.clone(), 0.7),
+      floor: R(mats.carFloor.clone(), 0.8),
+      dark: R(mats.darkSteel.clone(), 0.6),
+      steel: R(mats.steel.clone(), 0.9),
+    };
+  }, [mats, light, probe]);
+  useApplyRoomAO(car, light ?? { uv: {} });
+  useEffect(() => {
+    if (!DUMP_CAR) return;
+    (window as unknown as { __dumpCar: () => unknown }).__dumpCar = () => car.current && dumpRoomLight(car.current);
+  }, []);
   const left = useRef<THREE.Mesh>(null);
   const right = useRef<THREE.Mesh>(null);
   const geo = useMemo(() => {
@@ -238,6 +313,10 @@ function Car({ mats, display }: { mats: Mats; display: THREE.Texture }) {
     const inCar = camera.position.x > CAR_X + 0.1;
     const y = inCar ? THREE.MathUtils.clamp(camera.position.y - EYE, 0, LIFT.upY) : camera.position.y > 8 ? LIFT.upY : 0;
     g.position.y = y;
+    // the reflections ride up with the car
+    probe.box.uProbePos.value.set(CARPROBE.at[0], CARPROBE.at[1] + y, CARPROBE.at[2]);
+    probe.box.uProbeMin.value.set(CARPROBE.min[0], CARPROBE.min[1] + y, CARPROBE.min[2]);
+    probe.box.uProbeMax.value.set(CARPROBE.max[0], CARPROBE.max[1] + y, CARPROBE.max[2]);
     const o = y < 0.01 ? groundOpen(story.t) : y > LIFT.upY - 0.01 ? topOpen(story.t) : 0;
     if (left.current) left.current.position.z = -w / 4 - o * (w / 2 - 0.03);
     if (right.current) right.current.position.z = w / 4 + o * (w / 2 - 0.03);
@@ -245,14 +324,15 @@ function Car({ mats, display }: { mats: Mats; display: THREE.Texture }) {
 
   return (
     <group ref={car} position={[CAR_X, 0, LIFT.z]}>
-      <mesh geometry={geo.walls} material={mats.carWall} />
-      <mesh geometry={geo.floor} material={mats.carFloor} />
-      <mesh geometry={geo.ceiling} material={mats.darkSteel} />
-      <mesh geometry={geo.trim} material={mats.darkSteel} />
+      <ProbeCapture probe={probe} center={CARPROBE.at} when={carAtGround} />
+      <mesh geometry={geo.walls} material={cm.wall} userData={{ bake: "carWalls" }} />
+      <mesh geometry={geo.floor} material={cm.floor} userData={{ bake: "carFloor" }} />
+      <mesh geometry={geo.ceiling} material={cm.dark} userData={{ bake: "carCeiling" }} />
+      <mesh geometry={geo.trim} material={cm.dark} userData={{ bake: "carTrim" }} />
       <mesh geometry={geo.light} material={mats.panel} />
-      <mesh ref={left} geometry={leaf} material={mats.steel} position={[0.04, h / 2, -w / 4]} />
-      <mesh ref={right} geometry={leaf} material={mats.steel} position={[0.052, h / 2, w / 4]} />
-      <CarInterior />
+      <mesh ref={left} geometry={leaf} material={cm.steel} position={[0.04, h / 2, -w / 4]} userData={{ bake: "carDoorL" }} />
+      <mesh ref={right} geometry={leaf} material={cm.steel} position={[0.052, h / 2, w / 4]} userData={{ bake: "carDoorR" }} />
+      <CarInterior light={light} probe={probe} />
       {/* button panel and display beside the door, inside */}
       <group position={[0.16, 0, w / 2 + 0.28]}>
         <mesh position={[0, 1.25, 0]} material={mats.darkSteel}>
@@ -263,7 +343,7 @@ function Car({ mats, display }: { mats: Mats; display: THREE.Texture }) {
           <meshBasicMaterial map={display} toneMapped={false} />
         </mesh>
         {[0, 1, 2, 3, 4].map((i) => (
-          <mesh key={i} position={[0.02, 1.0 + i * 0.085, 0]} rotation={[0, Math.PI / 2, 0]} material={mats.button}>
+          <mesh key={i} position={[0.02, 1.0 + i * 0.085, 0]} rotation={[0, Math.PI / 2, 0]} material={mats.button} userData={{ emit: 4 }}>
             <circleGeometry args={[0.018, 14]} />
           </mesh>
         ))}
@@ -340,7 +420,10 @@ function etchTexture(mark: HTMLImageElement | null) {
   return new THREE.CanvasTexture(c);
 }
 
-function CarInterior() {
+/** How bright the car's baked light is shown. */
+const CAR_EXPOSURE = 2.1;
+
+function CarInterior({ light, probe }: { light: RoomLight | null; probe: ProbeHandle }) {
   const { carD: d, carW: cw, carH: ch } = LIFT;
   const x0 = 0.08;
   const x1 = x0 + d;
@@ -402,27 +485,28 @@ function CarInterior() {
     const floor = new THREE.PlaneGeometry(d - 0.02, cw - 0.02).rotateX(-Math.PI / 2).translate(x0 + d / 2, 0.003, 0);
     return { wood: mergeGeometries(wood)!, bronze: mergeGeometries(bronze)!, led: mergeGeometries(led)!, mirror, etch, coffer, floor };
   }, [d, cw, ch, x1, zi]);
-  const m = useMemo(
-    () => ({
-      wood: new THREE.MeshStandardMaterial({ map: tex.walnut, color: "#c9b3a0", roughness: 0.42, metalness: 0.05 }),
-      bronze: new THREE.MeshStandardMaterial({ color: "#9a7448", metalness: 1, roughness: 0.28 }),
+  const m = useMemo(() => {
+    const R = <T extends THREE.MeshStandardMaterial>(mat: T, k: number) => (light ? probe.use(lightmapped(mat, light, CAR_EXPOSURE), k, 0) : mat);
+    return {
+      wood: R(new THREE.MeshStandardMaterial({ map: tex.walnut, color: "#c9b3a0", roughness: 0.36, metalness: 0.05 }), 0.45),
+      bronze: R(new THREE.MeshStandardMaterial({ color: "#9a7448", metalness: 1, roughness: 0.24 }), 1.3),
       led: new THREE.MeshBasicMaterial({ color: new THREE.Color(2.6, 2.25, 1.8), toneMapped: false }),
-      mirror: new THREE.MeshStandardMaterial({ color: "#14161a", metalness: 1, roughness: 0.06, envMapIntensity: 1.2 }),
+      // a real mirror: the car reflected in it (no lightmap: a mirror has no diffuse light of its own)
+      mirror: light ? probe.use(new THREE.MeshStandardMaterial({ color: "#d8dadc", metalness: 1, roughness: 0.02 }), 1.0, 0) : new THREE.MeshStandardMaterial({ color: "#14161a", metalness: 1, roughness: 0.06, envMapIntensity: 1.2 }),
       etch: new THREE.MeshBasicMaterial({ alphaMap: tex.etch, color: new THREE.Color(0.75, 0.72, 0.66), transparent: true, opacity: 0.35, depthWrite: false }),
-      coffer: new THREE.MeshStandardMaterial({ color: "#0d0e10", roughness: 0.6 }),
-      floor: new THREE.MeshStandardMaterial({ map: tex.floor, roughness: 0.18, metalness: 0.2, envMapIntensity: 1.0 }),
-    }),
-    [tex],
-  );
+      coffer: R(new THREE.MeshStandardMaterial({ color: "#0d0e10", roughness: 0.6 }), 0.3),
+      floor: R(new THREE.MeshStandardMaterial({ map: tex.floor, roughness: 0.14, metalness: 0.2, envMapIntensity: 1.0 }), 1.0),
+    };
+  }, [tex, light, probe]);
   return (
     <group>
-      <mesh geometry={geo.floor} material={m.floor} />
-      <mesh geometry={geo.wood} material={m.wood} />
-      <mesh geometry={geo.bronze} material={m.bronze} />
+      <mesh geometry={geo.floor} material={m.floor} userData={{ bake: "carStone" }} />
+      <mesh geometry={geo.wood} material={m.wood} userData={{ bake: "carWood" }} />
+      <mesh geometry={geo.bronze} material={m.bronze} userData={{ bake: "carBronze" }} />
       <mesh geometry={geo.mirror} material={m.mirror} />
       <mesh geometry={geo.etch} material={m.etch} />
-      <mesh geometry={geo.coffer} material={m.coffer} />
-      <mesh geometry={geo.led} material={m.led} />
+      <mesh geometry={geo.coffer} material={m.coffer} userData={{ bake: "carCoffer" }} />
+      <mesh geometry={geo.led} material={m.led} userData={{ emit: 30 }} />
     </group>
   );
 }
@@ -518,51 +602,69 @@ function runnerTexture() {
   return t;
 }
 
+/** How bright the baked light is shown (1 = as Blender traced it). */
+const CORRIDOR_EXPOSURE = 1.35;
+
 /** Corridor-only materials: darker, quieter and less reflective than the lobby's, so it reads moody, not washed out. */
-function useCorridorMats() {
+function useCorridorMats(light: RoomLight | null, probe: ProbeHandle) {
   return useMemo(() => {
     const plaster = plasterTexture();
     const walnut = walnutTexture();
     const runner = runnerTexture();
     const glow = radialTexture();
+    // lit by the bake alone (when there is one), reflecting the corridor itself
+    const L = <T extends THREE.MeshStandardMaterial>(m: T) => lightmapped(m, light, CORRIDOR_EXPOSURE);
+    const R = <T extends THREE.MeshStandardMaterial>(m: T, k: number) => (light ? probe.use(L(m), k, 0) : m);
     return {
-      wall: new THREE.MeshStandardMaterial({ color: "#6f665d", roughness: 0.95, bumpMap: plaster, bumpScale: 0.6, roughnessMap: plaster, envMapIntensity: 0.1 }),
-      floor: new THREE.MeshStandardMaterial({ color: "#2a221c", roughness: 0.24, metalness: 0.05, envMapIntensity: 0.22 }),
+      wall: L(new THREE.MeshStandardMaterial({ color: "#6f665d", roughness: 0.95, bumpMap: plaster, bumpScale: 0.6, roughnessMap: plaster, envMapIntensity: 0.1 })),
+      floor: R(new THREE.MeshStandardMaterial({ color: "#2a221c", roughness: 0.2, metalness: 0.05, envMapIntensity: 0.22 }), 1.0),
       void: new THREE.MeshBasicMaterial({ color: "#0b0a09" }),
-      slat: new THREE.MeshStandardMaterial({ map: walnut, color: "#9a7a62", roughness: 0.62, envMapIntensity: 0.15 }),
-      leaf: new THREE.MeshStandardMaterial({ map: walnut, roughness: 0.5, envMapIntensity: 0.2 }),
-      black: new THREE.MeshStandardMaterial({ color: "#121214", metalness: 0.55, roughness: 0.45, envMapIntensity: 0.2 }),
-      bronze: new THREE.MeshStandardMaterial({ color: "#7a5c38", metalness: 0.85, roughness: 0.36, envMapIntensity: 0.35 }),
+      slat: L(new THREE.MeshStandardMaterial({ map: walnut, color: "#9a7a62", roughness: 0.62, envMapIntensity: light ? 0 : 0.15 })),
+      leaf: R(new THREE.MeshStandardMaterial({ map: walnut, roughness: 0.42, envMapIntensity: 0.2 }), 0.5),
+      black: R(new THREE.MeshStandardMaterial({ color: "#121214", metalness: 0.55, roughness: 0.38, envMapIntensity: 0.2 }), 0.8),
+      bronze: R(new THREE.MeshStandardMaterial({ color: "#7a5c38", metalness: 0.85, roughness: 0.3, envMapIntensity: 0.35 }), 1.2),
       gap: new THREE.MeshBasicMaterial({ color: "#060505" }),
-      rug: new THREE.MeshStandardMaterial({ map: runner, color: "#8a7462", roughness: 1, envMapIntensity: 0 }),
+      rug: L(new THREE.MeshStandardMaterial({ map: runner, color: "#8a7462", roughness: 1, envMapIntensity: 0 })),
       slot: new THREE.MeshBasicMaterial({ color: new THREE.Color(2.3, 1.75, 1.15) }),
       // baked light: warm washes on the walls and pools on the floor, added on top
       wash: new THREE.MeshBasicMaterial({ map: glow, color: new THREE.Color(0.55, 0.38, 0.2), transparent: true, blending: THREE.AdditiveBlending, depthWrite: false }),
       pool: new THREE.MeshBasicMaterial({ map: glow, color: new THREE.Color(0.26, 0.18, 0.1), transparent: true, blending: THREE.AdditiveBlending, depthWrite: false }),
       leafGreen: new THREE.MeshStandardMaterial({ color: "#2d4029", roughness: 0.7, side: THREE.DoubleSide }),
-      pot: new THREE.MeshStandardMaterial({ color: "#2a2826", roughness: 0.85 }),
+      pot: L(new THREE.MeshStandardMaterial({ color: "#2a2826", roughness: 0.85 })),
     };
-  }, []);
+  }, [light, probe]);
 }
 
 /** One framed print, lit from above. */
-function Print({ slug, pos, rotY }: { slug: string; pos: [number, number, number]; rotY: number }) {
+function Print({ slug, pos, rotY, light }: { slug: string; pos: [number, number, number]; rotY: number; light: RoomLight | null }) {
   const t = useTexture(artUrl(slug));
   useMemo(() => prepArt(t), [t]);
   const { w, h } = fit(PRINT_ASPECT[slug] ?? 0.8, 0.95, 1.2);
-  return (
-    <mesh position={pos} rotation={[0, rotY, 0]}>
-      <planeGeometry args={[w, h]} />
-      <meshStandardMaterial map={t} roughness={0.85} envMapIntensity={0.1} />
-    </mesh>
-  );
+  const mat = useMemo(() => lightmapped(new THREE.MeshStandardMaterial({ map: t, roughness: 0.85, envMapIntensity: 0.1 }), light, CORRIDOR_EXPOSURE), [t, light]);
+  // the prints arrive after the room (their images stream in): each takes its baked UVs itself
+  const geo = useMemo(() => {
+    const g = new THREE.PlaneGeometry(w, h).toNonIndexed();
+    const uv = light?.uv[`print_${slug}`];
+    if (uv && uv.length === g.attributes.position.count * 2) g.setAttribute("uv1", new THREE.Float32BufferAttribute(uv, 2));
+    return g;
+  }, [w, h, light, slug]);
+  return <mesh position={pos} rotation={[0, rotY, 0]} geometry={geo} material={mat} userData={{ bake: `print_${slug}` }} />;
 }
 
-function Corridor({ mats }: { mats: Mats }) {
+/** The corridor's reflection probe: mid-corridor at eye height, projected onto the corridor's box. */
+const CPROBE = {
+  at: [-2, CORRIDOR.y + 1.7, CORRIDOR.z] as THREE.Vector3Tuple,
+  min: [CORRIDOR.x0, CORRIDOR.y, CORRIDOR.z - CORRIDOR.w / 2] as THREE.Vector3Tuple,
+  max: [CORRIDOR.x1, CORRIDOR.y + CORRIDOR.h, CORRIDOR.z + CORRIDOR.w / 2] as THREE.Vector3Tuple,
+};
+const inCorridor = (cam: THREE.Camera) => viewer.inside && cam.position.y > CORRIDOR.y + 1 && cam.position.x < CORRIDOR.x1 - 0.2;
+
+function Corridor({ mats, light }: { mats: Mats; light: RoomLight | null }) {
   const { x0, x1, z, w, h, y } = CORRIDOR;
   const zL = z + w / 2; // the two long walls
   const zR = z - w / 2;
-  const c = useCorridorMats();
+  const probe = useProbe(CPROBE.at, CPROBE.min, CPROBE.max, 256);
+  const c = useCorridorMats(light, probe);
   const rooms = useMemo(() => {
     const list: { x: number; side: 1 | -1; room: string; name: string; status: string }[] = [];
     let n = 0;
@@ -783,24 +885,27 @@ function Corridor({ mats }: { mats: Mats }) {
 
   return (
     <group>
-      <mesh geometry={geo.shell} material={c.wall} />
-      <mesh geometry={geo.floor} material={c.floor} />
-      <mesh geometry={geo.runner} material={c.rug} />
+      <ProbeCapture probe={probe} center={CPROBE.at} when={inCorridor} />
+      <mesh geometry={geo.shell} material={c.wall} userData={{ bake: "wall" }} />
+      <mesh geometry={geo.floor} material={c.floor} userData={{ bake: "floor" }} />
+      <mesh geometry={geo.runner} material={c.rug} userData={{ bake: "runner" }} />
       <mesh geometry={geo.ceiling} material={c.void} />
-      <mesh geometry={geo.slats} material={c.slat} />
-      <mesh geometry={geo.slots} material={c.slot} />
-      <mesh geometry={geo.skirting} material={c.black} />
+      <mesh geometry={geo.slats} material={c.slat} userData={{ bake: "slats" }} />
+      {/* the light fittings: what Blender lights the corridor with (strengths in Cycles' units) */}
+      <mesh geometry={geo.slots} material={c.slot} userData={{ emit: 40 }} />
+      <mesh geometry={geo.skirting} material={c.black} userData={{ bake: "skirting" }} />
       <mesh geometry={geo.gap} material={c.gap} />
-      <mesh geometry={geo.frame} material={c.black} />
-      <mesh geometry={geo.leaf} material={c.leaf} />
-      <mesh geometry={geo.frost} material={mats.frost} />
-      <mesh geometry={geo.bronze} material={c.bronze} />
-      <mesh geometry={geo.light} material={mats.led} />
-      <mesh geometry={geo.washes} material={c.wash} renderOrder={1} />
-      <mesh geometry={geo.pools} material={c.pool} renderOrder={1} />
-      <mesh geometry={geo.bench} material={c.leaf} />
-      <mesh geometry={geo.benchLegs} material={c.black} />
-      <mesh geometry={geo.pot} material={c.pot} />
+      <mesh geometry={geo.frame} material={c.black} userData={{ bake: "frame" }} />
+      <mesh geometry={geo.leaf} material={c.leaf} userData={{ bake: "leaf" }} />
+      <mesh geometry={geo.frost} material={mats.frost} userData={{ emit: 3 }} />
+      <mesh geometry={geo.bronze} material={c.bronze} userData={{ bake: "bronze" }} />
+      <mesh geometry={geo.light} material={mats.led} userData={{ emit: 45 }} />
+      {/* painted-on light, only until the real bake is there */}
+      {!light && <mesh geometry={geo.washes} material={c.wash} renderOrder={1} />}
+      {!light && <mesh geometry={geo.pools} material={c.pool} renderOrder={1} />}
+      <mesh geometry={geo.bench} material={c.leaf} userData={{ bake: "bench" }} />
+      <mesh geometry={geo.benchLegs} material={c.black} userData={{ bake: "benchLegs" }} />
+      <mesh geometry={geo.pot} material={c.pot} userData={{ bake: "pot" }} />
       <mesh geometry={geo.leaves} material={c.leafGreen} />
       {/* the prints (each its own image) */}
       <Suspense fallback={null}>
@@ -808,7 +913,7 @@ function Corridor({ mats }: { mats: Mats }) {
         {gaps
           .filter((g) => g.kind === "print")
           .map((g) => (
-            <Print key={g.slug} slug={g.slug!} pos={[g.x, y + 1.55, g.side > 0 ? zL - 0.03 : zR + 0.03]} rotY={g.side > 0 ? Math.PI : 0} />
+            <Print key={g.slug} slug={g.slug!} light={light} pos={[g.x, y + 1.55, g.side > 0 ? zL - 0.03 : zR + 0.03]} rotY={g.side > 0 ? Math.PI : 0} />
           ))}
         </Warm>
       </Suspense>
@@ -839,11 +944,26 @@ function Corridor({ mats }: { mats: Mats }) {
 
 // ── all of it ────────────────────────────────────────────────────────────────
 export function Upstairs() {
+  return (
+    <Suspense fallback={null}>
+      <UpstairsInner />
+    </Suspense>
+  );
+}
+
+function UpstairsInner() {
   const mats = useMats();
+  const ground_ = useGroundMats(mats);
+  const corridorLight = DUMP_CORRIDOR ? null : useRoomLight("upstairs", "corridor");
   const disp = useMemo(displayTexture, []);
   const last = useRef("");
   const ground = useRef<THREE.Group>(null);
   const up = useRef<THREE.Group>(null);
+  useApplyRoomAO(up, corridorLight ?? { uv: {} });
+  useEffect(() => {
+    if (!DUMP_CORRIDOR) return;
+    (window as unknown as { __dumpCorridor: () => unknown }).__dumpCorridor = () => up.current && dumpRoomLight(up.current);
+  }, []);
   useFrame(({ camera }) => {
     const c = camera.position;
     // only what can be seen: the ground landing from the lobby, the upper floor from up there
@@ -860,12 +980,13 @@ export function Upstairs() {
   return (
     <group>
       <group ref={ground}>
+        <ProbeCapture probe={ground_.probe} center={LPROBE.at} when={nearLifts} />
         <group position={[LIFT.wallX, 0, LIFT.z]}>
-          <Landing mats={mats} display={disp.tex} open={groundOpen} />
+          <Landing mats={ground_.mats} display={disp.tex} open={groundOpen} />
         </group>
         {/* a second lift beside it, doors shut */}
         <group position={[LIFT.wallX, 0, LIFT.z + 3.4]}>
-          <Landing mats={mats} display={disp.tex} open={() => 0} />
+          <Landing mats={ground_.mats} display={disp.tex} open={() => 0} />
         </group>
       </group>
       <Car mats={mats} display={disp.tex} />
@@ -873,7 +994,7 @@ export function Upstairs() {
         <group position={[LIFT.wallX, LIFT.upY, LIFT.z]}>
           <Landing mats={mats} display={disp.tex} open={topOpen} />
         </group>
-        <Corridor mats={mats} />
+        <Corridor mats={mats} light={corridorLight} />
       </group>
     </group>
   );

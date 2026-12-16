@@ -55,6 +55,9 @@ All other textures are drawn in code at runtime.
 ## Gallery (public/assets/gallery)
 - gallery-ao.webp / gallery-ao.json: ambient occlusion baked in Blender Cycles from the hall's own geometry (tools/blender/room_ao.py). Original work.
 
+## Corridor and lift (public/assets/upstairs)
+- corridor-light.webp / car-light.webp (+ .json): the corridor's and the lift car's lighting, baked in Blender Cycles from the rooms' own geometry and light fittings (tools/blender/room_light.py, denoised by tools/blender/denoise_atlas.py). Original work.
+
 ## Real cars (public/assets/vehicles/real)
 Rebuilt for real-time use by tools/blender/real_vehicle.py (decimated, re-baked textures, wheels separated). All under CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/); changes were made.
 - **Toyota Camry 2020** by ItsDiyor: https://sketchfab.com/3d-models/toyota-camry-2020-236a5a6e2fa6420fbdf641f4800cd544
@@ -62,4 +65,8 @@ Rebuilt for real-time use by tools/blender/real_vehicle.py (decimated, re-baked 
 - **Toyota Highlander 2020** by ItsDiyor: https://sketchfab.com/3d-models/toyota-highlander-2020-ff144d062f244a3ebfae71bc2a41564b
 - **Toyota Land Cruiser J200 2017** by David_Holiday: https://sketchfab.com/3d-models/toyota-land-cruiser-j200-2017-374e85a6e18743429f6d9c0e7bbffb3c
 - **Toyota Hiace Microbus Port Said Al-5000 Line** by Abdelrahman Elbaqsawi: https://sketchfab.com/3d-models/toyota-hiace-microbus-port-said-al-5000-line-59dcb878d0a540f59bafd7d48eb8bea0 (the danfo: repainted in danfo yellow with the black bands, decimated, by tools/blender/danfo.py)
+- **Auto Rickshaw** by rSquare: https://sketchfab.com/3d-models/auto-rickshaw-44776bcb34e04c1a8b9c18a70376304e (the keke: a Bajaj-style auto-rickshaw, its Indian markings painted out, the yellow made into repaintable car paint)
 - Draco geometry decoder (public/draco): from three.js (Apache-2.0, Google Draco).
+
+## Props (public/assets/props)
+- `foodtruck.glb`: **Food Truck** by sandrafaki, https://sketchfab.com/3d-models/food-truck-9a179f9803734a3e95630727b9db3477, CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/); rescaled, re-oriented and compressed by tools/blender/prop_rebuild.py. The Nescafé signwriting, the lit galley and the counter-top cups are drawn by the site.

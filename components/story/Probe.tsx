@@ -21,6 +21,8 @@ export type ProbeHandle = {
   ready: { value: number };
   /** The sky/ground fill the probe's materials are lit by (kept in step with the scene's environment). */
   ambient: { uAmbSky: { value: THREE.Color }; uAmbGround: { value: THREE.Color } };
+  /** Where the capture was taken and the box it's projected onto (world space): move these with a room that moves, like a lift car. */
+  box: { uProbePos: { value: THREE.Vector3 }; uProbeMin: { value: THREE.Vector3 }; uProbeMax: { value: THREE.Vector3 } };
   /**
    * Patch a standard/physical material to reflect this probe. `fill` scales the
    * soft light it takes from the room (a room is darker overhead than the open
@@ -91,6 +93,7 @@ export function useProbe(center: THREE.Vector3Tuple, min: THREE.Vector3Tuple, ma
       users,
       ready,
       ambient: uniforms,
+      box: uniforms,
       use: (m, intensity = 1, fill = 1) => {
         m.envMap = rt.texture;
         // nothing to reflect until the room has been photographed: off until then, faded in after
