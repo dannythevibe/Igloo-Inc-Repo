@@ -2,7 +2,7 @@ import { Suspense, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Repeat } from "./Repeat";
 import { GalleryDetails } from "./Details";
 import { Person } from "./People";
-import { FloorMaterial } from "./FloorMaterial";
+import { ProbeCapture, useProbe } from "./Probe";
 import { dustGeometry, dustMaterial } from "./materials";
 import { radialTexture, shaftTexture } from "./textures";
 import { qCount } from "./quality";
@@ -17,6 +17,7 @@ import { sunStripesTexture } from "./textures";
 import { artUrl, fit, labelAtlas, NICHE_WORKS, prepArt, READING, readingPlaque, WALL, type Work } from "./art";
 import { Q } from "./quality";
 import { scrollToUnit, viewer } from "./store";
+import { theme } from "./theme";
 
 /**
  * The gallery wing: a long, tall concrete hall. Smooth board-marked walls, a
@@ -147,6 +148,102 @@ function bar(a: V, b: V, t: number) {
   return g;
 }
 
+/** Benches down the middle of the hall (x positions; each 5 m x 1.6 m). */
+const BENCHES = [-58, -82, -101];
+const NICHE_DEPTH = 1.2;
+
+/** The gallery's reflection probe: one capture from the middle of the hall, projected onto the hall's box. */
+const PROBE = {
+  at: [(G.x0 + G.x1) / 2, 3.2, G.axisZ] as THREE.Vector3Tuple,
+  min: [G.x0 + NICHE_DEPTH, 0, G.z0] as THREE.Vector3Tuple,
+  max: [G.x1, 19, G.z1] as THREE.Vector3Tuple,
+};
+const inGallery = (cam: THREE.Camera) => viewer.inside && !viewer.upstairs && cam.position.x < G.x1 - 2;
+
+const f2 = (n: number) => n.toFixed(2);
+const NOISE_GLSL = /* glsl */ `
+  float gHash(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+  float gNoise(vec2 p){
+    vec2 i = floor(p), f = fract(p);
+    f = f * f * (3.0 - 2.0 * f);
+    return mix(mix(gHash(i), gHash(i + vec2(1, 0)), f.x), mix(gHash(i + vec2(0, 1)), gHash(i + vec2(1, 1)), f.x), f.y);
+  }
+  float gBox(vec2 p, vec2 c, vec2 h){ vec2 d = abs(p - c) - h; return length(max(d, 0.0)) + min(max(d.x, d.y), 0.0); }
+`;
+
+/** World position into the fragment shader, for the patches below. */
+function worldVarying(sh: { vertexShader: string; fragmentShader: string }) {
+  sh.vertexShader = sh.vertexShader
+    .replace("#include <common>", "#include <common>\nvarying vec3 vGalW;")
+    .replace("#include <worldpos_vertex>", "#include <worldpos_vertex>\nvGalW = (modelMatrix * vec4(transformed, 1.0)).xyz;");
+  sh.fragmentShader = sh.fragmentShader.replace("#include <common>", "#include <common>\nvarying vec3 vGalW;\n" + NOISE_GLSL);
+}
+
+/**
+ * Polished, power-trowelled concrete: cloudy trowel marks and aggregate in two
+ * scales of noise, saw-cut control joints every 3 m, the gloss breaking up a
+ * little where the trowel went over it, and the floor darkening where it runs
+ * into the walls, the niche block and under the benches.
+ */
+function concreteFloor<T extends THREE.MeshStandardMaterial>(mat: T): T {
+  const benches = BENCHES.map((x) => `gBox(p, vec2(${f2(x)}, ${f2(G.axisZ)}), vec2(2.5, 0.8))`);
+  mat.onBeforeCompile = (sh) => {
+    worldVarying(sh);
+    sh.fragmentShader = sh.fragmentShader.replace(
+      "#include <roughnessmap_fragment>",
+      `#include <roughnessmap_fragment>
+      {
+        vec2 p = vGalW.xz;
+        float cloud = gNoise(p * 0.35) * 0.6 + gNoise(p * 1.3) * 0.4;
+        float grit = gNoise(p * 38.0);
+        diffuseColor.rgb *= mix(0.86, 1.1, cloud) * mix(0.96, 1.03, grit);
+        roughnessFactor = clamp(roughnessFactor + (gNoise(p * 0.8 + 7.0) - 0.5) * 0.14 + (grit - 0.5) * 0.04, 0.05, 1.0);
+        // saw cuts: a 3 m grid laid out from the portal and the hall's axis
+        vec2 g = (p - vec2(${f2(G.x1)}, ${f2(G.axisZ)})) / 3.0;
+        vec2 f = abs(fract(g + 0.5) - 0.5);
+        vec2 aa = fwidth(g) * 1.2;
+        vec2 cuts = 1.0 - smoothstep(vec2(0.0008), vec2(0.0022) + aa, f);
+        // fade lines that are thinner than a pixel instead of letting them alias
+        cuts *= 1.0 - smoothstep(0.003, 0.009, max(aa.x, aa.y));
+        float cut = max(cuts.x, cuts.y);
+        diffuseColor.rgb *= 1.0 - 0.32 * cut;
+        // contact with the walls, the niche block and the benches
+        float dw = min(min(p.y - ${f2(G.z0)}, ${f2(G.z1)} - p.y), min(p.x - ${f2(G.x0 + NICHE_DEPTH)}, ${f2(G.x1)} - p.x));
+        float db = min(min(${benches[0]}, ${benches[1]}), ${benches[2]});
+        diffuseColor.rgb *= mix(0.5, 1.0, smoothstep(0.0, 1.3, dw)) * mix(0.6, 1.0, smoothstep(-0.1, 0.7, db));
+      }`,
+    );
+  };
+  mat.customProgramCacheKey = () => "tos-gallery-floor";
+  return mat;
+}
+
+/**
+ * Concrete walls meeting the floor and each other: darker in the last metre
+ * and a half above the floor and in the corners, the occlusion the room's
+ * lights don't cast, plus slow tonal drift across the pours.
+ */
+function concreteWall<T extends THREE.MeshStandardMaterial>(mat: T, key: string): T {
+  mat.onBeforeCompile = (sh) => {
+    worldVarying(sh);
+    sh.fragmentShader = sh.fragmentShader.replace(
+      "#include <map_fragment>",
+      `#include <map_fragment>
+      {
+        float floorAO = mix(0.62, 1.0, smoothstep(0.0, 1.6, vGalW.y));
+        // on a wall one of these is ~0; the other is how far along it the corner is
+        float dx = min(vGalW.x - ${f2(G.x0)}, ${f2(G.x1)} - vGalW.x);
+        float dz = min(vGalW.z - ${f2(G.z0)}, ${f2(G.z1)} - vGalW.z);
+        float cornerAO = mix(0.72, 1.0, smoothstep(0.0, 1.5, max(dx, dz)));
+        float pour = mix(0.93, 1.05, gNoise(vec2(vGalW.x + vGalW.z, vGalW.y) * 0.22));
+        diffuseColor.rgb *= floorAO * cornerAO * pour;
+      }`,
+    );
+  };
+  mat.customProgramCacheKey = () => key;
+  return mat;
+}
+
 /**
  * The outline of an end wall in its own plane (u across the hall from the
  * axis, v up), following the ceiling's profile, with an opening cut out.
@@ -190,6 +287,54 @@ function boxes(list: B6[]) {
   );
 }
 
+/**
+ * A carved gilt moulding (u: in from the outer edge, as a fraction of the
+ * frame's width; t: up from the back, as a fraction of its depth): outer
+ * wall, a rounded top bead, a cove, a raised inner bead and a stepped sight
+ * edge dropping to the canvas.
+ */
+const MOULDING: [number, number][] = [
+  [0, 0], [0, 0.4], [0.06, 0.65], [0.13, 0.85], [0.2, 0.975], [0.29, 1], [0.38, 0.95], [0.44, 0.85],
+  [0.53, 0.75], [0.65, 0.725], [0.74, 0.8], [0.82, 0.875], [0.91, 0.85], [0.97, 0.75], [1, 0.675],
+];
+
+/**
+ * The moulding swept round a W x H rectangle, f wide, from z = back to z = top,
+ * centred on the origin. Mitred at the corners (each side is its own strip, so
+ * the mitres stay crisp while the profile shades smoothly).
+ */
+function frameGeometry(W: number, H: number, f: number, back: number, top: number) {
+  const sides: THREE.BufferGeometry[] = [];
+  // corners of the rectangle at inset d, in order round the frame
+  const loop = (d: number) => [
+    [-W / 2 + d, -H / 2 + d], [W / 2 - d, -H / 2 + d], [W / 2 - d, H / 2 - d], [-W / 2 + d, H / 2 - d],
+  ];
+  for (let k = 0; k < 4; k++) {
+    const pos: number[] = [];
+    const idx: number[] = [];
+    MOULDING.forEach(([u, t], i) => {
+      const L = loop(u * f);
+      const a = L[k];
+      const b = L[(k + 1) % 4];
+      const z = back + t * (top - back);
+      pos.push(a[0], a[1], z, b[0], b[1], z);
+      if (i > 0) {
+        const o = (i - 1) * 2;
+        idx.push(o, o + 1, o + 3, o, o + 3, o + 2);
+      }
+    });
+    const g = new THREE.BufferGeometry();
+    g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
+    g.setIndex(idx);
+    g.computeVertexNormals();
+    sides.push(g);
+  }
+  // the back, closing it against the wall
+  const backG = new THREE.PlaneGeometry(W, H).rotateY(Math.PI).translate(0, 0, back).toNonIndexed();
+  backG.deleteAttribute("uv");
+  return mergeGeometries([...sides.map((g) => g.toNonIndexed()), backG]) ?? new THREE.BufferGeometry();
+}
+
 /** A canvas, lazily loaded (each work loads on its own, so the frames never wait on the whole collection). */
 function Canvas({ slug, w, h, z, glow }: { slug: string; w: number; h: number; z: number; glow: number }) {
   const t = useTexture(artUrl(slug));
@@ -202,7 +347,9 @@ function Canvas({ slug, w, h, z, glow }: { slug: string; w: number; h: number; z
   );
 }
 
-function PaintingFrame({ index }: { index: number }) {
+type FrameMats = { gilt: THREE.MeshStandardMaterial; liner: THREE.MeshStandardMaterial };
+
+function PaintingFrame({ index, frame }: { index: number; frame: FrameMats }) {
   const p = paintings[index];
   const work = READING[index];
   const { x, side } = paintingSpot(index);
@@ -210,6 +357,7 @@ function PaintingFrame({ index }: { index: number }) {
   // the frame follows the work's own shape, within the painting budget
   const { w, h } = fit(work.aspect, PAINT.w * 1.3, PAINT.h);
   const label = useMemo(() => readingPlaque(p.kicker, p.title, work), [p, work]);
+  const moulding = useMemo(() => frameGeometry(w + 0.34, h + 0.34, 0.15, -0.1, 0.1), [w, h]);
   const [hover, setHover] = useState(false);
   const face = side > 0 ? Math.PI : 0; // left wall faces -z, right wall faces +z
   const out = -side * 0.12;
@@ -231,13 +379,9 @@ function PaintingFrame({ index }: { index: number }) {
         }}
       >
         {/* carved gilt frame */}
-        <mesh position={[0, 0, -0.04]} castShadow>
-          <boxGeometry args={[w + 0.34, h + 0.34, 0.12]} />
-          <meshStandardMaterial color="#8a6a32" metalness={0.85} roughness={0.38} envMapIntensity={0.8} />
-        </mesh>
-        <mesh position={[0, 0, 0.01]}>
+        <mesh geometry={moulding} material={frame.gilt} castShadow />
+        <mesh position={[0, 0, 0.01]} material={frame.liner}>
           <boxGeometry args={[w + 0.1, h + 0.1, 0.04]} />
-          <meshStandardMaterial color="#3b2c16" metalness={0.6} roughness={0.5} />
         </mesh>
         <Suspense fallback={null}>
           <Warm light>
@@ -280,7 +424,7 @@ function placeCollection(): Placed[] {
  * each merged into one mesh; only the canvases are separate (one texture each,
  * loading on their own).
  */
-function Collection() {
+function Collection({ frame }: { frame: FrameMats }) {
   const placed = useMemo(placeCollection, []);
   const atlas = useMemo(() => labelAtlas(placed.map((p) => p.work)), [placed]);
   const pool = useMemo(radialTexture, []);
@@ -297,7 +441,7 @@ function Collection() {
       m.compose(p.pos, q, one);
       const small = p.w < 1.6;
       const f = small ? 0.12 : 0.17;
-      frames.push(new THREE.BoxGeometry(p.w + f * 2, p.h + f * 2, 0.1).translate(0, 0, -0.03).applyMatrix4(m));
+      frames.push(frameGeometry(p.w + f * 2, p.h + f * 2, f - 0.02, -0.08, 0.085).applyMatrix4(m));
       liners.push(new THREE.BoxGeometry(p.w + 0.06, p.h + 0.06, 0.03).translate(0, 0, 0.012).applyMatrix4(m));
       // label under the bottom-right corner, its UVs pointing at this work's slot in the atlas
       const lw = 0.5;
@@ -316,18 +460,17 @@ function Collection() {
   }, [placed, atlas]);
   const mats = useMemo(
     () => ({
-      gilt: new THREE.MeshStandardMaterial({ color: "#8a6a32", metalness: 0.85, roughness: 0.38, envMapIntensity: 0.8 }),
-      liner: new THREE.MeshStandardMaterial({ color: "#3b2c16", metalness: 0.6, roughness: 0.5 }),
       label: new THREE.MeshStandardMaterial({ map: atlas.texture, roughness: 0.8, emissiveMap: atlas.texture, emissive: "#ffffff", emissiveIntensity: 0.12 }),
       pool: new THREE.MeshBasicMaterial({ map: pool, color: new THREE.Color(0.3, 0.24, 0.16), transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, fog: false }),
     }),
     [atlas, pool],
   );
+  const { gilt, liner } = frame;
   return (
     <group>
       <mesh geometry={geo.pools} material={mats.pool} />
-      <mesh geometry={geo.frames} material={mats.gilt} castShadow />
-      <mesh geometry={geo.liners} material={mats.liner} />
+      <mesh geometry={geo.frames} material={gilt} castShadow />
+      <mesh geometry={geo.liners} material={liner} />
       <mesh geometry={geo.labels} material={mats.label} />
       {placed.map((p) => (
         <group key={p.work.slug} position={p.pos} rotation={[0, p.rotY, 0]}>
@@ -357,6 +500,9 @@ function GalleryLight() {
   }, []);
   useFrame(({ clock }) => {
     dust.mat.uniforms.uTime.value = clock.elapsedTime;
+    // shafts of sun by day; at night only a faint cool trace of moonlight
+    const n = theme.night;
+    beamMat.color.setRGB(0.55 * (1 - n) + 0.05 * n, 0.47 * (1 - n) + 0.06 * n, 0.36 * (1 - n) + 0.09 * n);
   });
   const beamMat = useMemo(
     () => new THREE.MeshBasicMaterial({ map: shaft, color: new THREE.Color(0.55, 0.47, 0.36), transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, fog: false }),
@@ -400,6 +546,8 @@ export function Gallery() {
     map: `/assets/textures/concrete_wall_008_diff_${Q.texRes}.webp`,
     normalMap: `/assets/textures/concrete_wall_008_nor_${Q.texRes}.webp`,
   });
+  // the hall's own reflections (Probe.tsx), captured as the visitor walks in
+  const probe = useProbe(PROBE.at, PROBE.min, PROBE.max, 256);
   const mats = useMemo(() => {
     const mk = (rx: number, ry: number, color = "#e8e4dc", ns = 0.3) => {
       const map = wallTex.map.clone();
@@ -414,11 +562,14 @@ export function Gallery() {
     };
     const len = G.x1 - G.x0;
     return {
-      longWall: mk(len / 6, 2),
-      endWall: mk(1, 1),
+      longWall: concreteWall(mk(len / 6, 2), "tos-gallery-wall-long"),
+      endWall: concreteWall(mk(1, 1), "tos-gallery-wall-end"),
+      floor: probe.use(concreteFloor(new THREE.MeshStandardMaterial({ color: "#6d6862", roughness: 0.11, metalness: 0 })), 1.1),
+      gilt: probe.use(new THREE.MeshStandardMaterial({ color: "#d2a54c", metalness: 0.92, roughness: 0.27 }), 1.8),
+      liner: probe.use(new THREE.MeshStandardMaterial({ color: "#3b2c16", metalness: 0.6, roughness: 0.5 }), 0.6),
       // facets and shaft use world-metre UVs (repeat 1): a warmer, rougher board-formed concrete
       ceiling: mk(1, 1, "#ddd6ca", 0.6),
-      bench: new THREE.MeshStandardMaterial({ color: "#232224", roughness: 0.32, metalness: 0.05 }),
+      bench: probe.use(new THREE.MeshStandardMaterial({ color: "#232224", roughness: 0.26, metalness: 0.05 }), 0.8),
       benchBase: new THREE.MeshStandardMaterial({ color: "#141416", roughness: 0.6 }),
       sky: new THREE.MeshBasicMaterial({ color: new THREE.Color(2.4, 2.6, 2.9), side: THREE.DoubleSide }),
       down: new THREE.MeshBasicMaterial({ color: new THREE.Color(4, 3.7, 3.2), side: THREE.DoubleSide }),
@@ -429,17 +580,18 @@ export function Gallery() {
       mullionInst: new THREE.MeshStandardMaterial({ color: "#1c1d1f", metalness: 0.7, roughness: 0.4 }),
       groove: new THREE.MeshStandardMaterial({ color: "#9a9286", roughness: 1, transparent: true, opacity: 0.55 }),
       tie: new THREE.MeshStandardMaterial({ color: "#8a8276", roughness: 1 }),
-      bronze: new THREE.MeshStandardMaterial({ color: "#6e5536", metalness: 0.9, roughness: 0.32 }),
-      portalGlass: new THREE.MeshPhysicalMaterial({ color: "#3d4a50", metalness: 0, roughness: 0.05, transparent: true, opacity: 0.28, clearcoat: 1, envMapIntensity: 1.2 }),
-      steel: new THREE.MeshStandardMaterial({ color: "#b9bec6", metalness: 1, roughness: 0.18 }),
-      stone: new THREE.MeshStandardMaterial({ color: "#3b3a38", roughness: 0.4 }),
+      bronze: probe.use(new THREE.MeshStandardMaterial({ color: "#6e5536", metalness: 0.9, roughness: 0.32 }), 1.0),
+      portalGlass: probe.use(new THREE.MeshPhysicalMaterial({ color: "#3d4a50", metalness: 0, roughness: 0.05, transparent: true, opacity: 0.28, clearcoat: 1 }), 1.2),
+      steel: probe.use(new THREE.MeshStandardMaterial({ color: "#b9bec6", metalness: 1, roughness: 0.18 }), 1.0),
+      stone: probe.use(new THREE.MeshStandardMaterial({ color: "#3b3a38", roughness: 0.4 }), 0.6),
     };
-  }, [wallTex]);
+  }, [wallTex, probe]);
+  const frame = useMemo(() => ({ gilt: mats.gilt, liner: mats.liner }), [mats]);
 
   const len = G.x1 - G.x0;
   const cx = (G.x0 + G.x1) / 2;
   const width = G.z1 - G.z0;
-  const NICHE = { w: 8.4, h: 4.6, depth: 1.2, wallH: 7.6 };
+  const NICHE = { w: 8.4, h: 4.6, depth: NICHE_DEPTH, wallH: 7.6 };
   const PORTAL = { w: 11, h: 7.5 };
 
   const geo = useMemo(() => {
@@ -555,11 +707,28 @@ export function Gallery() {
     };
   }, [NICHE.depth, NICHE.w, NICHE.h, NICHE.wallH, PORTAL.w, PORTAL.h]);
   const stripes = useMemo(sunStripesTexture, []);
+  const sun = useMemo(
+    () => ({
+      floor: new THREE.MeshBasicMaterial({ map: stripes, color: new THREE.Color(0.32, 0.26, 0.17), transparent: true, blending: THREE.AdditiveBlending, depthWrite: false }),
+      wall: new THREE.MeshBasicMaterial({ map: stripes, color: new THREE.Color(0.45, 0.37, 0.25), transparent: true, blending: THREE.AdditiveBlending, depthWrite: false }),
+    }),
+    [stripes],
+  );
 
   const group = useRef<THREE.Group>(null);
+  const lastNight = useRef(-1);
   useFrame(() => {
     // not drawn from upstairs: the corridor floor sits right above it
     if (group.current) group.current.visible = viewer.inside && !viewer.upstairs;
+    // after dark the glass goes to a deep night blue and the sun leaves the room
+    const n = theme.night;
+    if (Math.abs(n - lastNight.current) < 0.002) return;
+    lastNight.current = n;
+    const d = 1 - n;
+    mats.sky.color.setRGB(2.4 * d + 0.035 * n, 2.6 * d + 0.05 * n, 2.9 * d + 0.1 * n);
+    sun.floor.color.setRGB(0.32 * d, 0.26 * d, 0.17 * d);
+    sun.wall.color.setRGB(0.45 * d, 0.37 * d, 0.25 * d);
+    sun.floor.visible = sun.wall.visible = d > 0.01;
   });
   // one shader per material: a material shared by meshes that do and don't receive
   // shadows makes three switch shaders back and forth on every frame
@@ -572,10 +741,10 @@ export function Gallery() {
   return (
     <group ref={group}>
       {/* floor */}
-      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[cx, 0.011, G.axisZ]} receiveShadow>
+      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[cx, 0.011, G.axisZ]} material={mats.floor} receiveShadow>
         <planeGeometry args={[len, width]} />
-        <FloorMaterial color="#625e58" mirror={0.36} />
       </mesh>
+      <ProbeCapture probe={probe} center={PROBE.at} when={inGallery} />
       {/* left wall (clerestory glass above it), right wall */}
       <mesh position={[cx, LEFT_TOP / 2, G.z1]} rotation={[0, Math.PI, 0]} material={mats.longWall} receiveShadow castShadow>
         <planeGeometry args={[len, LEFT_TOP]} />
@@ -616,13 +785,11 @@ export function Gallery() {
       <mesh geometry={geo.nicheGlow} material={mats.nicheGlow} />
 
       {/* sunlight falling through the clerestory onto the floor and the right wall */}
-      <mesh rotation={[-Math.PI / 2, 0, 0.35]} position={[cx + 10, 0.02, G.axisZ + 2]}>
+      <mesh rotation={[-Math.PI / 2, 0, 0.35]} position={[cx + 10, 0.02, G.axisZ + 2]} material={sun.floor}>
         <planeGeometry args={[len * 0.7, 9]} />
-        <meshBasicMaterial map={stripes} color={new THREE.Color(0.32, 0.26, 0.17)} transparent blending={THREE.AdditiveBlending} depthWrite={false} />
       </mesh>
-      <mesh position={[cx - 6, 4.2, G.z0 + 0.03]} rotation={[0, 0, 0.5]}>
+      <mesh position={[cx - 6, 4.2, G.z0 + 0.03]} rotation={[0, 0, 0.5]} material={sun.wall}>
         <planeGeometry args={[len * 0.55, 6]} />
-        <meshBasicMaterial map={stripes} color={new THREE.Color(0.45, 0.37, 0.25)} transparent blending={THREE.AdditiveBlending} depthWrite={false} />
       </mesh>
       {/* LED line along the base of the right wall */}
       <mesh position={[cx, 0.03, G.z0 + 0.06]} material={mats.led}>
@@ -630,7 +797,7 @@ export function Gallery() {
       </mesh>
 
       {/* low dark stone benches down the middle: a slab floating on a shadowed base */}
-      {[-58, -82, -101].map((x) => (
+      {BENCHES.map((x) => (
         <group key={x} position={[x, 0, G.axisZ]}>
           <mesh geometry={geo.bench} material={mats.bench} castShadow receiveShadow />
           <mesh geometry={geo.benchBase} material={mats.benchBase} />
@@ -638,9 +805,9 @@ export function Gallery() {
       ))}
 
       {paintings.map((_, i) => (
-        <PaintingFrame key={i} index={i} />
+        <PaintingFrame key={i} index={i} frame={frame} />
       ))}
-      <Collection />
+      <Collection frame={frame} />
       <GalleryDetails />
       {/* visitors looking at the work, standing clear of the reading view */}
       <Suspense fallback={null}>
@@ -650,6 +817,17 @@ export function Gallery() {
         </group>
         <group position={[-83.3, 0, 1.0]} rotation={[0, -0.71, 0]}>
           <Person avatar="male_adult_14" motion="m_gestic_talk_neutral_01" phase={0.6} />
+        </group>
+        {/* in front of the Irises, between two of the reading stops */}
+        <group position={[-57.6, 0, 1.7]} rotation={[0, 0.12, 0]}>
+          <Person avatar="female_adult_15" motion="f_idle_neutral_01" phase={0.15} height={1.64} />
+        </group>
+        {/* a couple at the Cézanne, one talking about the work */}
+        <group position={[-88.6, 0, -13.5]} rotation={[0, Math.PI - 0.25, 0]}>
+          <Person avatar="female_adult_09" motion="f_idle_neutral_01" phase={0.7} height={1.68} />
+        </group>
+        <group position={[-87.3, 0, -13.1]} rotation={[0, Math.PI + 0.55, 0]}>
+          <Person avatar="male_adult_08" motion="m_gestic_talk_neutral_01" phase={0.35} />
         </group>
         </Warm>
       </Suspense>

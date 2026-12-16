@@ -247,7 +247,6 @@ export function GalleryDetails() {
   const m = useMemo(
     () => ({
       gap: new THREE.MeshStandardMaterial({ color: "#2a2724", roughness: 1 }),
-      joint: new THREE.MeshStandardMaterial({ color: "#4e4a44", roughness: 0.6 }),
       track: new THREE.MeshStandardMaterial({ color: "#1d1e20", metalness: 0.7, roughness: 0.35 }),
       lamp: new THREE.MeshBasicMaterial({ color: new THREE.Color(4, 3.6, 3) }),
       bronze: new THREE.MeshStandardMaterial({ color: "#7a5a32", metalness: 1, roughness: 0.28 }),
@@ -266,21 +265,19 @@ export function GalleryDetails() {
       [G.x0 + 1, G.x1 - 1, 8.7, 8.78, G.z1 - 1.4, G.z1 - 1.32],
       [G.x0 + 1, G.x1 - 1, 10.7, 10.78, G.z0 + 1.32, G.z0 + 1.4],
     ];
-    const joints: B6[] = [];
-    for (let x = G.x1 - 6; x > G.x0; x -= 6) joints.push([x, x + 0.025, 0.012, 0.016, G.z0, G.z1]);
+    // (the floor's saw-cut joints are drawn by its own shader, see Gallery.tsx)
     const heads: [number, number, number][] = [];
     for (let x = G.x1 - 4; x > G.x0 + 2; x -= 4.75) {
       heads.push([x, 8.55, G.z1 - 1.36]);
       heads.push([x, 10.55, G.z0 + 1.36]);
     }
     void len;
-    return { static: boxes(static_), joints: boxes(joints), heads };
+    return { static: boxes(static_), heads };
   }, [G]);
   const head = useMemo(() => new THREE.CylinderGeometry(0.07, 0.09, 0.26, 12), []);
   return (
     <group>
       <mesh geometry={geo.static} material={m.track} />
-      <mesh geometry={geo.joints} material={m.joint} />
       <Repeat count={geo.heads.length} at={(i) => geo.heads[i]} geometry={head} material={m.lamp} />
       {/* sculptures on plinths, set between the paintings */}
       <group position={[-57.5, 0, 0.2]}>
