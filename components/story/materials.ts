@@ -190,11 +190,9 @@ export function cardMaterial(map: THREE.Texture) {
           texture2D(map, uv, blur).g,
           texture2D(map, uv - vec2(ca, 0.0), blur).b
         );
-        // glass: bright rim and a slow sheen
-        float rim = smoothstep(-0.035, 0.0, d);
-        col += rim * 0.35;
-        float sheen = smoothstep(0.18, 0.0, abs(vUv.x + vUv.y * 0.7 - 0.8 - sin(uTime * 0.25) * 0.5));
-        col += sheen * 0.07;
+        // a faint lit edge where the panel meets its bezel (the cover glass over it is real now)
+        float rim = smoothstep(-0.02, 0.0, d);
+        col += rim * 0.08;
         col *= mix(1.0, 0.25, uDim);
         gl_FragColor = vec4(col, mask * mix(0.97, 0.5, uDim));
         #include <colorspace_fragment>

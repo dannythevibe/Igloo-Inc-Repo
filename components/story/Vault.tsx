@@ -140,6 +140,23 @@ function Backdrop() {
   );
 }
 
+/**
+ * Cover glass shows only a faint reflection of the room (`strength`), nothing of the scene's own
+ * lights. The strength is applied in the shader: a material lit by the scene's environment has
+ * its envMapIntensity replaced by the scene's (three r163+), so setting it there does nothing,
+ * and at full strength the studio's softboxes laid a hard-edged haze over every picture.
+ */
+function reflectionOnly<T extends THREE.MeshStandardMaterial>(m: T, strength = 0.18) {
+  m.onBeforeCompile = (sh) => {
+    sh.fragmentShader = sh.fragmentShader.replace(
+      "#include <lights_fragment_end>",
+      `#include <lights_fragment_end>\nreflectedLight.directDiffuse = vec3( 0.0 );\nreflectedLight.directSpecular = vec3( 0.0 );\nreflectedLight.indirectDiffuse = vec3( 0.0 );\nreflectedLight.indirectSpecular *= ${strength.toFixed(3)};`,
+    );
+  };
+  m.customProgramCacheKey = () => "tos-cover-glass";
+  return m;
+}
+
 function Cards() {
   const list = useFilteredProducts();
   const items = useMemo(
@@ -160,8 +177,25 @@ function Cards() {
   helix.count = Math.max(1, items.length);
   const group = useRef<THREE.Group>(null);
   const lastActive = useRef(-1);
-  // the glass the image sits in: bevelled edges catch the coloured lights
-  const slab = useMemo(() => new THREE.MeshPhysicalMaterial({ color: "#e6ecf5", metalness: 0, roughness: 0.18, clearcoat: 1, clearcoatRoughness: 0.05, transparent: true, opacity: 0.22, envMapIntensity: 1.6, iridescence: 0.4 }), []);
+  // each product is a real display, held out from the pillar on a machined arm:
+  // a dark anodised aluminium body, the picture under cover glass, the arm and its clamp in steel
+  const hw = useMemo(() => {
+    const reach = CARD.radius - PILLAR_R; // from the pillar's surface to the display's back
+    return {
+      body: new THREE.MeshPhysicalMaterial({ color: "#2b2d31", metalness: 0.9, roughness: 0.34, clearcoat: 0.3, clearcoatRoughness: 0.3, envMapIntensity: 1.2 }),
+      bezel: new THREE.MeshStandardMaterial({ color: "#060607", metalness: 0.2, roughness: 0.5 }),
+      // the cover glass: black, so it adds only what it reflects (the studio's softboxes) over the picture
+      // (one faint reflection, as a screen's glass gives: a clearcoat on top doubled it into a haze)
+      glass: reflectionOnly(new THREE.MeshStandardMaterial({ color: "#000000", metalness: 0, roughness: 0.05, envMapIntensity: 0.6, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, fog: false })),
+      steel: new THREE.MeshPhysicalMaterial({ color: "#d4d7db", metalness: 1, roughness: 0.22, clearcoat: 0.4, envMapIntensity: 1.5 }),
+      // the arm runs from the display's back to a clamp on the pillar; geometry in the display's space (-z: toward the pillar)
+      arm: new THREE.CylinderGeometry(0.028, 0.028, reach - 0.24, 24).rotateX(Math.PI / 2).translate(0, 0, -0.12 - (reach - 0.24) / 2),
+      joint: new THREE.SphereGeometry(0.055, 24, 16).translate(0, 0, -0.14),
+      plate: new THREE.CylinderGeometry(0.16, 0.16, 0.03, 32).rotateX(Math.PI / 2).translate(0, 0, -0.075),
+      clamp: new THREE.CylinderGeometry(0.075, 0.075, 0.2, 24).rotateX(Math.PI / 2).translate(0, 0, -reach + 0.05),
+      clampRing: new THREE.TorusGeometry(0.08, 0.012, 10, 32).translate(0, 0, -reach + 0.13),
+    };
+  }, []);
 
   useFrame(({ clock }) => {
     const t = story.t;
@@ -200,10 +234,23 @@ function Cards() {
           onPointerOver={() => (document.body.style.cursor = "pointer")}
           onPointerOut={() => (document.body.style.cursor = "")}
         >
-          <RoundedBox args={[2.72, 1.74, 0.1]} radius={0.085} smoothness={4} material={slab} />
-          <mesh material={it.mat} position={[0, 0, 0.052]}>
+          {/* the display: aluminium body, black bezel, the picture, the cover glass over it */}
+          <RoundedBox args={[2.8, 1.82, 0.09]} radius={0.06} smoothness={4} material={hw.body} position={[0, 0, -0.03]} />
+          <mesh material={hw.bezel} position={[0, 0, 0.0155]}>
+            <planeGeometry args={[2.7, 1.72]} />
+          </mesh>
+          <mesh material={it.mat} position={[0, 0, 0.017]}>
             <planeGeometry args={[2.6, 1.625]} />
           </mesh>
+          <mesh material={hw.glass} position={[0, 0, 0.02]} renderOrder={3}>
+            <planeGeometry args={[2.7, 1.72]} />
+          </mesh>
+          {/* its arm back to the pillar */}
+          <mesh geometry={hw.plate} material={hw.steel} />
+          <mesh geometry={hw.joint} material={hw.steel} />
+          <mesh geometry={hw.arm} material={hw.steel} />
+          <mesh geometry={hw.clamp} material={hw.steel} />
+          <mesh geometry={hw.clampRing} material={hw.steel} />
         </group>
       ))}
     </group>
