@@ -74,3 +74,6 @@ Rebuilt for real-time use by tools/blender/real_vehicle.py (decimated, re-baked 
 
 ## Props (public/assets/props)
 - `foodtruck.glb`: **Food Truck** by sandrafaki, https://sketchfab.com/3d-models/food-truck-9a179f9803734a3e95630727b9db3477, CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/); rescaled, re-oriented and compressed by tools/blender/prop_rebuild.py. The Nescafé signwriting, the lit galley and the counter-top cups are drawn by the site.
+
+## Studio light (public/assets/env)
+- coin-studio.hdr: the product studio the coin and the vault's steel reflect (an overhead softbox, warm and cool strips, a rim light, sparkle sources and a dark cyclorama), built and rendered as a 360° HDR in Blender Cycles by tools/blender/studio_hdr.py. Original work.

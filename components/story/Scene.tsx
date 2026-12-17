@@ -106,7 +106,12 @@ function Atmosphere({ scene }: { scene: SceneId }) {
   return null;
 }
 
-/** Reflections for each scene, generated locally (no HDR downloads). */
+/** The coin and vault's studio, self-hosted (see tools/blender/studio_hdr.py), how bright, and which way round. */
+const STUDIO_HDR = "/assets/env/coin-studio.hdr";
+const STUDIO_INTENSITY = 0.45;
+const STUDIO_TURN = 0;
+
+/** Reflections for each scene, generated locally or rendered in Blender and served from the site (never a CDN). */
 function SceneEnvironment({ scene }: { scene: SceneId }) {
   // the hero lights itself from its photographed sky (see Desert.tsx)
   if (scene === "desert") return null;
@@ -126,12 +131,9 @@ function SceneEnvironment({ scene }: { scene: SceneId }) {
       </Environment>
     );
   return (
-    <Environment resolution={128} key="vault">
-      {/* a plain studio: one big softbox overhead, two tall strips at the sides */}
-      <Lightformer form="rect" intensity={2.4} color="#ffffff" position={[0, 7, -2]} rotation-x={Math.PI / 2} scale={[10, 4, 1]} />
-      <Lightformer form="rect" intensity={2.2} color="#fff1e0" position={[6, 0, 2]} rotation-y={-Math.PI / 2} scale={[2, 10, 1]} />
-      <Lightformer form="rect" intensity={1.2} color="#e8eef6" position={[-6, 0, 0]} rotation-y={Math.PI / 2} scale={[2, 10, 1]} />
-    </Environment>
+    // a product-photography studio built and rendered in Blender (tools/blender/studio_hdr.py):
+    // the overhead softbox, warm and cool strips, a rim, sparkle sources and a dark cyclorama
+    <Environment files={STUDIO_HDR} key="vault" environmentIntensity={STUDIO_INTENSITY} environmentRotation={[0, STUDIO_TURN, 0]} />
   );
 }
 
