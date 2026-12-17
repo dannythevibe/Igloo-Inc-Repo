@@ -11,7 +11,8 @@ import { Vault } from "./Vault";
 import { GreenRoom } from "./GreenRoom";
 import { LightRig } from "./Lights";
 import { intro } from "./intro";
-import { activeScene, B, cameraFor, type Pose, type SceneId } from "./timeline";
+import { activeScene, B, cameraFor, GREEN_START, type Pose, type SceneId } from "./timeline";
+import { During } from "./Stream";
 import { HIGH, OFF, Q } from "./quality";
 import { drainUploads, gpu, queueUploads, uploadsIdle, warm, warmNew } from "./warm";
 import { smoothstep, story, subscribe, viewer } from "./store";
@@ -207,12 +208,19 @@ export function Scene() {
       <SceneEnvironment scene={scene} />
 
       <Desert visible={scene === "desert"} />
-      <ServerRoom visible={scene === "server"} />
-      <Vault visible={scene === "vault" || scene === "green"} />
+      {/* each room loads a little before you reach it and is let go once you're past (Stream.tsx) */}
+      <During from={B.serverStart - 6} to={B.vaultStart + 1.5}>
+        <ServerRoom visible={scene === "server"} />
+      </During>
+      <During from={B.gate - 3}>
+        <Vault visible={scene === "vault" || scene === "green"} />
+      </During>
       {/* the green room lies directly below the column, so the camera simply sinks into it */}
-      <group position={[0, B.greenY, 0]}>
-        <GreenRoom visible={scene === "vault" || scene === "green"} />
-      </group>
+      <During from={GREEN_START - 4.5}>
+        <group position={[0, B.greenY, 0]}>
+          <GreenRoom visible={scene === "vault" || scene === "green"} />
+        </group>
+      </During>
 
       {/* ambient occlusion grounds every object (contact shadows in corners and under things);
           it's skipped on phones, where it would cost too much */}

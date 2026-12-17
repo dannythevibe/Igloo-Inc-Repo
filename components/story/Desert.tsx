@@ -8,6 +8,7 @@ import { LineSegmentsGeometry } from "three/examples/jsm/lines/LineSegmentsGeome
 import { LineMaterial } from "three/examples/jsm/lines/LineMaterial.js";
 import * as THREE from "three";
 import { B } from "./timeline";
+import { During } from "./Stream";
 import { prog, smoothstep, story, viewer } from "./store";
 import { dustGeometry, dustMaterial } from "./materials";
 import { puffTexture, radialTexture } from "./textures";
@@ -1276,6 +1277,10 @@ function Director() {
   return null;
 }
 
+/** Scroll units: the street is behind you once you're well into the gallery; the ground floor and upstairs once you're in the server room. */
+const OUTSIDE_UNTIL = B.galleryStart + 0.8;
+const INDOORS_UNTIL = B.serverStart + 1.2;
+
 export function Desert({ visible }: { visible: boolean }) {
   return (
     <group visible={visible}>
@@ -1306,25 +1311,37 @@ export function Desert({ visible }: { visible: boolean }) {
       </Suspense>
       {/* …everything else streams in behind the intro, each part on its own */}
       {/* streamed in after the intro, in the order you reach them */}
+      {/* (each part is held in memory only around its stretch of the story: the street while
+          you're outside, the ground floor and upstairs until you're in the server room; see Stream.tsx) */}
       <AfterStart>
-        <Suspense fallback={null}>
-          {!OFF.has("lobby") && <Warm><Lobby /></Warm>}
-        </Suspense>
-        <Suspense fallback={null}>
-          {!OFF.has("people") && <Warm><People /></Warm>}
-        </Suspense>
-        <Suspense fallback={null}>
-          {!OFF.has("traffic") && <Warm><Traffic /><Birds /><Roadside /></Warm>}
-        </Suspense>
-        <Suspense fallback={null}>
-          {!OFF.has("vegetation") && <Warm><Vegetation /></Warm>}
-        </Suspense>
-        <Suspense fallback={null}>
-          {!OFF.has("gallery") && <Warm><Gallery /></Warm>}
-        </Suspense>
+        <During to={INDOORS_UNTIL}>
+          <Suspense fallback={null}>
+            {!OFF.has("lobby") && <Warm><Lobby /></Warm>}
+          </Suspense>
+        </During>
+        <During to={OUTSIDE_UNTIL}>
+          <Suspense fallback={null}>
+            {!OFF.has("people") && <Warm><People /></Warm>}
+          </Suspense>
+        </During>
+        <During to={OUTSIDE_UNTIL}>
+          <Suspense fallback={null}>
+            {!OFF.has("traffic") && <Warm><Traffic /><Birds /><Roadside /></Warm>}
+          </Suspense>
+        </During>
+        <During to={OUTSIDE_UNTIL}>
+          <Suspense fallback={null}>
+            {!OFF.has("vegetation") && <Warm><Vegetation /></Warm>}
+          </Suspense>
+        </During>
+        <During to={INDOORS_UNTIL}>
+          <Suspense fallback={null}>
+            {!OFF.has("gallery") && <Warm><Gallery /></Warm>}
+          </Suspense>
+        </During>
         {/* the lift on the right and the corridor of project rooms upstairs */}
-        {!OFF.has("upstairs") && <Warm><Upstairs /></Warm>}
-        {season.available && <Warm><ChristmasTree /></Warm>}
+        <During to={INDOORS_UNTIL}>{!OFF.has("upstairs") && <Warm><Upstairs /></Warm>}</During>
+        {season.available && <During to={OUTSIDE_UNTIL}><Warm><ChristmasTree /></Warm></During>}
       </AfterStart>
     </group>
   );

@@ -78,6 +78,8 @@ export function useProbe(center: THREE.Vector3Tuple, min: THREE.Vector3Tuple, ma
     targets.set(t.texture, t);
     return t;
   }, [size]);
+  // a room that's cleared from memory takes its capture with it (see Stream.tsx)
+  useEffect(() => () => rt.dispose(), [rt]);
   const uniforms = useMemo(
     () => ({
       uProbePos: { value: new THREE.Vector3(...center) },

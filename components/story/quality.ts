@@ -49,8 +49,12 @@ const TABLE = {
 } as const;
 
 type Settings = (typeof TABLE)[Tier];
-/** (phones: half-size ground and wall textures and shadow map; on a phone screen they look the same) */
-export const Q: Settings = LEAN ? ({ ...TABLE[tier], texRes: "512", shadowMap: 1024 } as unknown as Settings) : TABLE[tier];
+/**
+ * Phones: half-size ground and wall textures and shadow map (on a phone screen they look the
+ * same), and the memory that frees spent on sharpness: up to 2× resolution on a 3× screen,
+ * where 1× looked soft. (The site still steps resolution down if frames drop.)
+ */
+export const Q: Settings = LEAN ? ({ ...TABLE[tier], texRes: "512", shadowMap: 1024, dpr: 2, pixels: 1.6e6 } as unknown as Settings) : TABLE[tier];
 /** Depth of field and mirror floors are reserved for high-end devices. */
 export const HIGH = tier === "high";
 /** Scale a particle/instance count for the current tier. */
