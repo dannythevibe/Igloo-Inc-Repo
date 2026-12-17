@@ -17,7 +17,7 @@ import bpy, bmesh, json, math, os, sys
 import numpy as np
 
 args = sys.argv[sys.argv.index("--") + 1:]
-SRC, OUT, NAME = args[0], args[1], args[2]
+SRC, OUT, NAME = args[0], os.path.abspath(args[1]), args[2]  # absolute: Blender saves images relative to its own folder
 SIZE = int(args[3]) if len(args) > 3 else 2048
 SAMPLES = int(args[4]) if len(args) > 4 else 256
 EXPOSURE = float(args[5]) if len(args) > 5 else 1.0  # multiplies every emitter's strength

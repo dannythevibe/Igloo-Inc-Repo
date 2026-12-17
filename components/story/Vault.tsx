@@ -1,13 +1,12 @@
-import { useLayoutEffect, useMemo, useRef, useSyncExternalStore } from "react";
+import { useMemo, useRef, useSyncExternalStore } from "react";
 import { useFrame } from "@react-three/fiber";
 import { RoundedBox } from "@react-three/drei";
-import { FloorMaterial } from "./FloorMaterial";
 import * as THREE from "three";
 import { products } from "./content";
-import { B, CARD, cardProgress, GREEN_START, helix, STORY_END } from "./timeline";
+import { B, CARD, cardProgress, helix } from "./timeline";
 import { easeInOut, prog, scrollToUnit, smoothstep, story, subscribe } from "./store";
 import { cardMaterial, dustGeometry, dustMaterial } from "./materials";
-import { cardTexture, greenScreenTexture } from "./textures";
+import { cardTexture } from "./textures";
 import { TosCoin } from "./Coin";
 import { Q } from "./quality";
 
@@ -327,131 +326,6 @@ export function Vault({ visible }: { visible: boolean }) {
         </group>
         <Cards />
       </group>
-    </group>
-  );
-}
-
-// ── the green terminal room (the footer will be built here) ──────────────────
-const CORD_TOP = 30;
-/** The coin's radius here (the coin model is radius 1, plus its rim). */
-const COIN_R = 0.7;
-/** The ferrule and ring between the cable's end and the coin's rim. */
-const BAIL = 0.16;
-
-/** A braided steel cable: diagonal strands, wrapping round (one texture repeat ≈ one twist). */
-function braidTexture() {
-  const c = document.createElement("canvas");
-  c.width = 64;
-  c.height = 64;
-  const x = c.getContext("2d")!;
-  x.fillStyle = "#5c636b";
-  x.fillRect(0, 0, 64, 64);
-  for (let k = -2; k < 6; k++) {
-    const g = x.createLinearGradient(0, 0, 16, 0);
-    g.addColorStop(0, "#2a2f35");
-    g.addColorStop(0.5, "#e8edf2");
-    g.addColorStop(1, "#2a2f35");
-    x.fillStyle = g;
-    x.save();
-    x.translate(k * 16, 0);
-    x.transform(1, 0, -0.5, 1, 0, 0);
-    x.fillRect(0, 0, 14, 64);
-    x.restore();
-  }
-  const t = new THREE.CanvasTexture(c);
-  t.colorSpace = THREE.SRGBColorSpace;
-  t.wrapS = t.wrapT = THREE.RepeatWrapping;
-  return t;
-}
-export function GreenRoom({ visible }: { visible: boolean }) {
-  const screens = useMemo(() => Array.from({ length: 6 }, (_, i) => greenScreenTexture(70 + i)), []);
-  const coin = useRef<THREE.Group>(null);
-  const cord = useRef<THREE.Mesh>(null);
-  const swing = useRef<THREE.Group>(null);
-  const bail = useRef<THREE.Group>(null);
-  const cordTex = useMemo(braidTexture, []);
-  const motes = useMemo(() => points("#5dff9e", 1200, new THREE.Vector3(16, 11, 16), new THREE.Vector3(0, 5, 0), 0.14, 0.7, new THREE.Vector3(0, -0.4, 0), 0.4, true, 14), []);
-  const walls = useMemo(() => {
-    const out: { pos: [number, number, number]; rot: number; tex: number }[] = [];
-    const W = 8;
-    let n = 0;
-    for (const [rot, ox, oz] of [
-      [0, 0, -W],
-      [Math.PI / 2, -W, 0],
-      [-Math.PI / 2, W, 0],
-    ] as [number, number, number][]) {
-      for (let col = -2; col <= 2; col++)
-        for (let row = 0; row < 3; row++) {
-          const along = col * 2.9;
-          const x = ox + (rot === 0 ? along : 0);
-          const z = oz + (rot === 0 ? 0 : along);
-          out.push({ pos: [x, 1.4 + row * 1.9, z], rot, tex: n++ % screens.length });
-        }
-    }
-    return out;
-  }, [screens.length]);
-
-  useFrame(({ clock }) => {
-    const time = clock.elapsedTime;
-    motes.mat.uniforms.uTime.value = time;
-    screens.forEach((s, i) => (s.offset.y = (time * (0.05 + i * 0.01)) % 1));
-    const u = easeInOut(prog(story.t, GREEN_START, STORY_END - 0.6));
-    // the coin hangs on a braided cable from far overhead: it's lowered as you arrive,
-    // and the whole thing swings gently, pendulum-like, from the top
-    const y = 9 - u * 7.3;
-    const len = CORD_TOP - (y + COIN_R + BAIL);
-    if (swing.current) {
-      swing.current.rotation.z = Math.sin(time * 0.55) * 0.012;
-      swing.current.rotation.x = Math.sin(time * 0.43 + 1) * 0.008;
-    }
-    if (coin.current) {
-      coin.current.position.y = -(len + BAIL + COIN_R);
-      coin.current.rotation.y = time * 0.5;
-    }
-    if (bail.current) {
-      bail.current.position.y = -(len + BAIL * 0.5);
-      bail.current.rotation.y = time * 0.5; // turns with the coin
-    }
-    // the cord only exists in the green room: from up in the projects it would hang under the coin
-    if (cord.current) {
-      cord.current.visible = story.t > GREEN_START - 0.2;
-      cord.current.position.y = -len / 2;
-      cord.current.scale.y = len;
-      cordTex.repeat.set(1, len * 9);
-    }
-  });
-
-  return (
-    <group visible={visible}>
-      <mesh rotation={[-Math.PI / 2, 0, 0]}>
-        <planeGeometry args={[20, 20]} />
-        <FloorMaterial color="#06140c" mirror={0.6} />
-      </mesh>
-      {walls.map((w, i) => (
-        <mesh key={i} position={w.pos} rotation={[0, w.rot, 0]}>
-          <planeGeometry args={[2.7, 1.7]} />
-          <meshBasicMaterial map={screens[w.tex]} color={[1.8, 1.8, 1.8]} />
-        </mesh>
-      ))}
-      <group ref={swing} position={[0, CORD_TOP, 0]}>
-        <TosCoin ref={coin} scale={COIN_R} />
-        <mesh ref={cord}>
-          <cylinderGeometry args={[0.026, 0.026, 1, 16, 1, true]} />
-          <meshStandardMaterial map={cordTex} bumpMap={cordTex} bumpScale={0.6} color="#d6dde6" metalness={0.9} roughness={0.32} emissive="#1f8a4a" emissiveIntensity={0.35} />
-        </mesh>
-        {/* where the cable meets the coin: a crimped ferrule and a ring through the coin's rim */}
-        <group ref={bail}>
-          <mesh position={[0, BAIL * 0.35, 0]}>
-            <cylinderGeometry args={[0.045, 0.04, BAIL * 0.5, 20]} />
-            <meshStandardMaterial color="#b9c2cc" metalness={1} roughness={0.22} />
-          </mesh>
-          <mesh position={[0, -BAIL * 0.15, 0]} rotation={[0, Math.PI / 2, 0]}>
-            <torusGeometry args={[0.07, 0.016, 12, 32]} />
-            <meshStandardMaterial color="#b9c2cc" metalness={1} roughness={0.22} />
-          </mesh>
-        </group>
-      </group>
-      <points geometry={motes.geo} material={motes.mat} frustumCulled={false} />
     </group>
   );
 }
