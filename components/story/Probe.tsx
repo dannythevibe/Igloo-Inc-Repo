@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef } from "react";
 import { useFrame, useThree } from "@react-three/fiber";
 import * as THREE from "three";
+import { LEAN } from "./quality";
 import { viewer } from "./store";
 import { theme } from "./theme";
 
@@ -69,6 +70,8 @@ function probeChunk() {
 }
 
 export function useProbe(center: THREE.Vector3Tuple, min: THREE.Vector3Tuple, max: THREE.Vector3Tuple, size = 128): ProbeHandle {
+  // phones: a smaller capture (a quarter of the memory; reflections are soft anyway)
+  if (LEAN) size = Math.min(size, 128);
   const rt = useMemo(() => {
     const t = new THREE.WebGLCubeRenderTarget(size, { type: THREE.HalfFloatType, generateMipmaps: false });
     t.texture.name = "probe";

@@ -35,6 +35,12 @@ function detect(): Tier {
 
 export const tier: Tier = detect();
 export const isTouch = typeof window !== "undefined" && window.matchMedia("(pointer: coarse)").matches;
+/**
+ * Phones and tablets: the same rooms in a quarter of the memory where it counts (baked light,
+ * big painted screens, reflection captures). iOS Safari closes a page that uses too much,
+ * which leaves it blank. (?lean forces it, for testing.)
+ */
+export const LEAN = isTouch || (typeof window !== "undefined" && new URLSearchParams(location.search).has("lean"));
 
 const TABLE = {
   low: { pixels: 0.8e6, dpr: 1, shadowMap: 2048, reflections: false, glass: false, ao: false, particles: 0.3, grass: 0.25, multisample: 0, bloom: true, texRes: "1k", hdri: "1k", clouds: 0.5 },
@@ -42,7 +48,9 @@ const TABLE = {
   high: { pixels: 4.5e6, dpr: 1.6, shadowMap: 4096, reflections: true, glass: true, ao: true, particles: 1, grass: 0.8, multisample: 2, bloom: true, texRes: "2k", hdri: "1k", clouds: 1 },
 } as const;
 
-export const Q = TABLE[tier];
+type Settings = (typeof TABLE)[Tier];
+/** (phones: half-size ground and wall textures and shadow map; on a phone screen they look the same) */
+export const Q: Settings = LEAN ? ({ ...TABLE[tier], texRes: "512", shadowMap: 1024 } as unknown as Settings) : TABLE[tier];
 /** Depth of field and mirror floors are reserved for high-end devices. */
 export const HIGH = tier === "high";
 /** Scale a particle/instance count for the current tier. */

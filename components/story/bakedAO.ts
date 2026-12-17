@@ -2,6 +2,7 @@ import { useLayoutEffect, useMemo } from "react";
 import { useLoader } from "@react-three/fiber";
 import { useTexture } from "@react-three/drei";
 import * as THREE from "three";
+import { LEAN } from "./quality";
 
 /**
  * Ambient occlusion baked in Blender (Cycles) for a whole room, the way it's
@@ -68,7 +69,8 @@ export function dumpRoom(root: THREE.Object3D): Dump {
 /** Load a room's bake: `/assets/<dir>/<name>-ao.webp` and `-ao.json`. */
 export function useRoomAO(dir: string, name: string) {
   const txt = useLoader(THREE.FileLoader, `/assets/${dir}/${name}-ao.json`) as string;
-  const tex = useTexture(`/assets/${dir}/${name}-ao.webp`);
+  // (phones get a half-size copy: a quarter of the memory)
+  const tex = useTexture(`/assets/${dir}/${name}-ao${LEAN ? "-1k" : ""}.webp`);
   return useMemo(() => {
     tex.channel = 1; // read through the second UV set (uv1)
     tex.colorSpace = THREE.NoColorSpace;
@@ -202,7 +204,8 @@ export type RoomLight = { uv: Record<string, number[]>; tex: THREE.Texture; scal
 /** Load a room's light bake: `/assets/<dir>/<name>-light.webp` and `-light.json` ({ scale, uv }). */
 export function useRoomLight(dir: string, name: string): RoomLight {
   const txt = useLoader(THREE.FileLoader, `/assets/${dir}/${name}-light.json`) as string;
-  const tex = useTexture(`/assets/${dir}/${name}-light.webp`);
+  // (phones get a half-size copy: a quarter of the memory)
+  const tex = useTexture(`/assets/${dir}/${name}-light${LEAN ? "-1k" : ""}.webp`);
   return useMemo(() => {
     tex.channel = 1;
     // stored as the square root of the light (more precision in the shadows): decoded in lightmapped()

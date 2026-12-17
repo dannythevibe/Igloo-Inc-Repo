@@ -1,5 +1,27 @@
 import * as THREE from "three";
 import type { Painting, Product } from "./content";
+import { LEAN } from "./quality";
+
+/**
+ * On phones (LEAN), a big canvas texture is uploaded at half size: a quarter of the memory.
+ * Call it again after repainting the source canvas.
+ */
+export function lean<T extends THREE.Texture>(t: T): T {
+  t.needsUpdate = true;
+  const src = (t.userData.leanSrc ?? t.image) as HTMLCanvasElement;
+  if (!LEAN || src.width * src.height < 1.2e6) return t;
+  let c = t.userData.lean as HTMLCanvasElement | undefined;
+  if (!c) {
+    c = document.createElement("canvas");
+    c.width = src.width >> 1;
+    c.height = src.height >> 1;
+    t.userData.lean = c;
+    t.userData.leanSrc = src;
+    t.image = c;
+  }
+  c.getContext("2d")!.drawImage(src, 0, 0, c.width, c.height);
+  return t;
+}
 
 /** Every texture is drawn in code: no image downloads, no third-party art. */
 
@@ -330,7 +352,7 @@ export function cardTexture(p: Product, index: number, total: number) {
   ctx.font = `500 30px ${MONO}`;
   ctx.fillStyle = "rgba(245,245,242,0.6)";
   ctx.fillText(`${String(index + 1).padStart(2, "0")} / ${String(total).padStart(2, "0")}  ·  ${p.category.toUpperCase()}  ·  ${p.status.toUpperCase()}`, W / 2, H - 90);
-  return tex(c);
+  return lean(tex(c));
 }
 
 /** Green code screens for the final room. */

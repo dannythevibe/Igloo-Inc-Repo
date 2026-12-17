@@ -2,6 +2,7 @@ import { useEffect, useMemo } from "react";
 import { useFrame } from "@react-three/fiber";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import * as THREE from "three";
+import { lean } from "./textures";
 import { products } from "./content";
 import { SCREEN } from "./Workstation";
 
@@ -475,6 +476,7 @@ export function CommandWall() {
     const t = new THREE.CanvasTexture(c);
     t.colorSpace = THREE.SRGBColorSpace;
     t.anisotropy = 8;
+    lean(t);
     return { c, t };
   }, []);
   const tick = useMemo(paintTicker, []);
@@ -485,7 +487,7 @@ export function CommandWall() {
     const again = () => {
       if (!live) return;
       paintUpper(atlas.c);
-      atlas.t.needsUpdate = true;
+      lean(atlas.t);
     };
     Promise.all([document.fonts?.ready, new Promise<void>((res) => (logo(res) ? res() : undefined))]).then(again);
     return () => {

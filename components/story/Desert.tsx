@@ -16,7 +16,7 @@ import { REVEAL, withReveal, worldBox } from "./reveal";
 import { Warm } from "./WarmGroup";
 import { intro, INTRO, introTime, ip } from "./intro";
 import { Grass } from "./Grass";
-import { OFF, Q, qCount } from "./quality";
+import { LEAN, OFF, Q, qCount } from "./quality";
 import { GuardModel, Soldier } from "./Guard";
 import { Person, Stroller } from "./People";
 import { Lobby } from "./Lobby";
@@ -36,7 +36,7 @@ import { StoreyBuildings } from "./City";
  * fill → ground-ripple → swoop intro.
  */
 
-const T = (id: string, kind: "diff" | "nor" | "rough", res: "1k" | "2k" = "1k") => `/assets/textures/${id}_${kind}_${res}.webp`;
+const T = (id: string, kind: "diff" | "nor" | "rough", res: "512" | "1k" | "2k" = "1k") => `/assets/textures/${id}_${kind}_${res}.webp`;
 const MODEL = (id: string) => `/assets/models/${id}.glb`;
 const HDRI = `/assets/hdri/kloofendal_48d_partly_cloudy_puresky_${Q.hdri}.hdr`;
 const SUN = new THREE.Vector3(-0.55, 0.75, 0.6).normalize();
@@ -286,7 +286,8 @@ function useOutlines(boxes: { c: THREE.Vector3; geo: THREE.BufferGeometry }[]) {
 }
 
 /** Ambient occlusion baked in Blender for the lab's concrete (tools/blender/lab_ao.py): one atlas, plus each box's atlas UVs. */
-const LAB_AO = { map: "/assets/lab/lab-ao.webp", uv: "/assets/lab/lab-ao.json" };
+// (phones get a half-size copy of the occlusion: a quarter of the memory)
+const LAB_AO = { map: `/assets/lab/lab-ao${LEAN ? "-1k" : ""}.webp`, uv: "/assets/lab/lab-ao.json" };
 function useLabAO() {
   const txt = useLoader(THREE.FileLoader, LAB_AO.uv) as string;
   const tex = useTexture(LAB_AO.map);
@@ -640,7 +641,7 @@ function groundHeight(x: number, z: number) {
   return h * site * (1 - beach) + (0.6 - 3.4 * smoothstep(-185, -232, z)) * beach;
 }
 
-function useTiled(id: string, res: "1k" | "2k" = "1k") {
+function useTiled(id: string, res: "512" | "1k" | "2k" = LEAN ? "512" : "1k") {
   const t = useTexture({ map: T(id, "diff", res), normalMap: T(id, "nor", res), roughnessMap: T(id, "rough", res) });
   useLayoutEffect(() => {
     t.map.colorSpace = THREE.SRGBColorSpace;

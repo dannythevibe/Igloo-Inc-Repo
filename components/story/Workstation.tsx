@@ -2,6 +2,7 @@ import { useEffect, useMemo } from "react";
 import { useFrame } from "@react-three/fiber";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import * as THREE from "three";
+import { lean } from "./textures";
 
 /**
  * The founder's workstation, behind him in the server-room clearing: one
@@ -468,12 +469,13 @@ function drawMain() {
   const t = new THREE.CanvasTexture(c);
   t.colorSpace = THREE.SRGBColorSpace;
   t.anisotropy = 8;
+  lean(t);
   return {
     tex: t,
     /** paint again (once web fonts have arrived) */
     redraw: () => {
       paintMain(c);
-      t.needsUpdate = true;
+      lean(t);
     },
   };
 }
@@ -514,7 +516,7 @@ function drawTerminal() {
   t.wrapS = THREE.ClampToEdgeWrapping;
   t.wrapT = THREE.RepeatWrapping;
   t.anisotropy = 8;
-  return t;
+  return lean(t);
 }
 
 // ── side monitors: portrait dashboards ───────────────────────────────────────
