@@ -14,7 +14,7 @@ function assetManifest(): Plugin {
   const roots = ['assets', 'draco'];
   // not part of the 3D site: notes, the favicons and app icons, and the first hand-built vehicles
   // (replaced by assets/vehicles/real/, no longer loaded anywhere)
-  const skip = /\.(md|txt)$|^assets\/brand\/(?!tos-mark-white\.png|tos-mark\.svg)|^assets\/vehicles\/[^/]+\.glb$/;
+  const skip = /\.(md|txt)$|^assets\/brand\/(?!tos-mark-white\.png|tos-mark\.svg)/;
   const list = () => {
     const out: [string, number][] = [];
     const walk = (dir: string) => {

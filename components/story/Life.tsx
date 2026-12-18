@@ -50,11 +50,6 @@ const merge = (parts: THREE.BufferGeometry[]) => {
 
 // ══ TRAFFIC ═══════════════════════════════════════════════════════════════════
 
-/** Vehicles modelled in Blender (tools/blender/vehicles.py): AO baked into vertex colours. None any
- * more: every car, SUV, danfo and keke on the road is a real model (below); kept for a vehicle without one. */
-const MODELLED = [] as const;
-const VEH = (k: string) => `/assets/vehicles/${k}.glb`;
-MODELLED.forEach((k) => useGLTF.preload(VEH(k)));
 
 /**
  * Real cars: high-detail CC-BY models of the cars Lagos actually drives (see
