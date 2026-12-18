@@ -84,37 +84,6 @@
     </script>
 
     <link rel="preload" href="/fonts/inter/inter-latin.woff2" as="font" type="font/woff2" crossorigin />
-    <!-- the opening shot's sky and ground start downloading right away, alongside the script -->
-    <script>
-      // only the 3D site needs these (not the TOSL ID page)
-      if (!location.pathname.startsWith("/id") && !location.pathname.startsWith("/account")) {
-        for (const [as, href] of [
-        ["fetch", "/assets/hdri/kloofendal_48d_partly_cloudy_puresky_1k.hdr"],
-        ["image", "/assets/textures/concrete_wall_008_diff_1k.webp"],
-        ["image", "/assets/textures/concrete_wall_008_nor_1k.webp"],
-        ["image", "/assets/textures/concrete_wall_008_rough_1k.webp"],
-        ["image", "/assets/textures/coast_sand_01_diff_1k.webp"],
-        ["image", "/assets/textures/coast_sand_01_nor_1k.webp"],
-        ["image", "/assets/textures/coast_sand_01_rough_1k.webp"],
-        ["image", "/assets/textures/asphalt_02_diff_1k.webp"],
-        ["image", "/assets/textures/asphalt_02_nor_1k.webp"],
-        ["image", "/assets/textures/asphalt_02_rough_1k.webp"],
-        ["image", "/assets/textures/concrete_pavers_02_diff_1k.webp"],
-        ["image", "/assets/textures/concrete_pavers_02_nor_1k.webp"],
-        ["image", "/assets/textures/concrete_pavers_02_rough_1k.webp"],
-        ["image", "/assets/textures/aerial_grass_rock_diff_1k.webp"],
-        ["image", "/assets/textures/aerial_grass_rock_nor_1k.webp"],
-        ["image", "/assets/textures/aerial_grass_rock_rough_1k.webp"],
-        ]) {
-          const l = document.createElement("link");
-          l.rel = "preload";
-          l.as = as;
-          l.href = href;
-          l.crossOrigin = "anonymous";
-          document.head.appendChild(l);
-        }
-      }
-    </script>
   </head>
   <body class="bg-[#f5f5f2] text-black">
     <div id="root">

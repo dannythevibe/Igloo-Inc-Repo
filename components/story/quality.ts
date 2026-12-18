@@ -45,7 +45,10 @@ export const LEAN = isTouch || (typeof window !== "undefined" && new URLSearchPa
 const TABLE = {
   low: { pixels: 0.8e6, dpr: 1, shadowMap: 2048, reflections: false, glass: false, ao: false, particles: 0.3, grass: 0.25, multisample: 0, bloom: true, texRes: "1k", hdri: "1k", clouds: 0.5 },
   medium: { pixels: 2.2e6, dpr: 1.35, shadowMap: 2048, reflections: false, glass: false, ao: true, particles: 0.6, grass: 0.5, multisample: 0, bloom: true, texRes: "1k", hdri: "1k", clouds: 0.75 },
-  high: { pixels: 4.5e6, dpr: 1.6, shadowMap: 4096, reflections: true, glass: true, ao: true, particles: 1, grass: 0.8, multisample: 2, bloom: true, texRes: "2k", hdri: "1k", clouds: 1 },
+  // no MSAA on any tier (SMAA smooths the edges instead): a multisampled frame can't be resolved while the
+  // coin's glass rim renders the scene into its own buffer, and from the server room on the screen came out
+  // grey or black (GL_INVALID_OPERATION: glBlitFramebuffer, depth/stencil format combination not allowed)
+  high: { pixels: 4.5e6, dpr: 1.6, shadowMap: 4096, reflections: true, glass: true, ao: true, particles: 1, grass: 0.8, multisample: 0, bloom: true, texRes: "2k", hdri: "1k", clouds: 1 },
 } as const;
 
 type Settings = (typeof TABLE)[Tier];

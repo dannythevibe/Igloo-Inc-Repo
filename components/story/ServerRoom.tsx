@@ -1,4 +1,5 @@
 import { Suspense, useEffect, useMemo, useRef, useState } from "react";
+import { prefetched } from "./prefetch";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { useFrame, useThree } from "@react-three/fiber";
 import { FloorMaterial } from "./FloorMaterial";
@@ -457,7 +458,8 @@ function PresenterVideo({ src, track, visible }: { src: string; track: string; v
   }, [track]);
   const video = useMemo(() => {
     const v = document.createElement("video");
-    v.src = src;
+    // played from the copy the loader already downloaded (see prefetch.ts)
+    v.src = prefetched(src);
     v.loop = true;
     v.muted = true;
     v.defaultMuted = true;

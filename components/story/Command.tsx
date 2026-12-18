@@ -52,6 +52,16 @@ function logo(onLoad: () => void) {
   return null;
 }
 
+let markTex: THREE.Texture | null = null;
+/** The same mark as a texture: one download and one upload, shared by every console in the room. */
+function logoTexture() {
+  if (!markTex) {
+    markTex = new THREE.TextureLoader().load(LOGO_URL);
+    markTex.colorSpace = THREE.SRGBColorSpace;
+  }
+  return markTex;
+}
+
 /** A small seeded random, so every load paints the same screens. */
 function rng(seed: number) {
   let s = seed;
@@ -741,8 +751,7 @@ export function Podium() {
   }, []);
 
   const m = useMemo(() => {
-    const markTex = new THREE.TextureLoader().load(LOGO_URL);
-    markTex.colorSpace = THREE.SRGBColorSpace;
+    const markTex = logoTexture();
     const washFade = fadeTexture([[0, 1], [0.25, 0.5], [1, 0]]);
     return {
       body: new THREE.MeshStandardMaterial({ color: "#101318", metalness: 0.7, roughness: 0.3 }),

@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useSyncExternalStore } from "react";
+import { startPrefetch } from "./prefetch";
 import { useFrame, useThree } from "@react-three/fiber";
 import { Environment, Lightformer, useProgress } from "@react-three/drei";
 import { Bloom, BrightnessContrast, DepthOfField, EffectComposer, HueSaturation, N8AO, Noise, SMAA, ToneMapping, Vignette } from "@react-three/postprocessing";
@@ -163,11 +164,13 @@ function Precompile() {
       // the opening: compile everything in the background, then start the show
       first.current = false;
       due.current = 0;
-      Promise.all([warm(gl, scene, camera, scene), uploadsIdle()]).then(() => {
+      // ...and only once every file of the whole story has downloaded (prefetch.ts)
+      const all = startPrefetch();
+      Promise.all([warm(gl, scene, camera, scene), uploadsIdle(), all]).then(() => {
         if (intro.start < 0) intro.start = performance.now();
       });
-      // never hold the loader for long, even if a driver is slow to report back
-      window.setTimeout(() => intro.start < 0 && (intro.start = performance.now()), 6000);
+      // a driver slow to report back on the compile mustn't hold the loader (the downloads always do)
+      all.then(() => window.setTimeout(() => intro.start < 0 && (intro.start = performance.now()), 6000));
       return;
     }
     // a few times a second: compile (off-screen) anything that has just appeared

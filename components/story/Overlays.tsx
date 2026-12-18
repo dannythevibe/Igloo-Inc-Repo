@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { prefetch } from "./prefetch";
 import { categories, dialogue, paintings, products, readyLabel } from "./content";
 import { activeScene, B, cardProgress, GATE, paintingSpot, PROJECTS_END, readingPainting, STORY_END, transitionAt, type SceneId } from "./timeline";
 import { emit, smoothstep, story, subscribe } from "./store";
 import { useProgress } from "@react-three/drei";
-import { INTRO, introTime } from "./intro";
+import { intro, INTRO, introTime } from "./intro";
 import { Footer, Header, HeroInfo } from "./Chrome";
 import { ReceptionUI } from "./Reception";
 import { LiftUI } from "./Lift";
@@ -62,10 +63,11 @@ function useIntroClock() {
 }
 
 /**
- * A quick 0 → 100 progress (drawn as the logo filling up). It follows the real download progress, but eases
- * towards it every frame (and creeps forward on its own while a big file is
- * in flight), so it always reads as one smooth, fast count, never stuck and
- * never going backwards. It lands on 100 the moment the scene is ready.
+ * The 0 → 100 progress (drawn as the logo filling up), and it is honest: up to 97 it is the share
+ * of the whole site's bytes that have arrived (every model, texture, painting and video, see
+ * prefetch.ts), then the opening shot getting ready on the graphics card. It only reaches 100,
+ * and the loader only lifts, once all of that is done, however long a slow connection takes.
+ * It eases towards the real figure so it reads as a smooth count, and never goes backwards.
  */
 function useLoadCount() {
   const [n, setN] = useState(0);
@@ -73,16 +75,14 @@ function useLoadCount() {
     let raf = 0;
     let shown = 0;
     let real = 0;
-    const t0 = performance.now();
-    const tick = (now: number) => {
-      const { progress } = useProgress.getState();
-      real = Math.max(real, progress);
+    const tick = () => {
       const started = introTime() >= 0;
-      const elapsed = (now - t0) / 1000;
-      // the floor creeps up to 92 so the count keeps moving while a file is mid-download
-      const floor = 92 * (1 - Math.exp(-elapsed * 1.6));
-      const target = started ? 100 : Math.min(99, Math.max(real, floor));
-      shown += (target - shown) * (started ? 0.3 : 0.14);
+      const bytes = prefetch.total ? prefetch.loaded / prefetch.total : 1;
+      const scene = useProgress.getState().progress / 100;
+      // downloads 0..95, the opening shot's own files decoded 95..97, compiled and started: 100
+      const now = started ? 100 : Math.min(prefetch.done ? 97 : 95, bytes * 95 + (prefetch.done && intro.assets ? 2 : scene * 2));
+      real = Math.max(real, now);
+      shown += (real - shown) * (started ? 0.3 : 0.12);
       if (started && 100 - shown < 0.5) shown = 100;
       setN(Math.floor(shown));
       if (shown < 100) raf = requestAnimationFrame(tick);
@@ -116,6 +116,8 @@ function Loader() {
         <div className="absolute inset-0" style={{ clipPath: `inset(${100 - Math.max(2, n)}% 0 0 0)` }}>
           <Logo className="absolute inset-0 size-full" />
         </div>
+        {/* the figure under the mark, so a long wait on a slow connection visibly moves */}
+        <p className="absolute top-full left-1/2 mt-4 -translate-x-1/2 font-mono text-[11px] tracking-[0.2em] tabular-nums opacity-55">{n}%</p>
       </div>
     </div>
   );

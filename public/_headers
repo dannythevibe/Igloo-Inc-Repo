@@ -10,3 +10,57 @@
 
 /assets/index-*
   Cache-Control: public, max-age=31536000, immutable
+
+# the 3D site's files: the loader downloads them all up front, and the rooms then load them from the
+# browser's cache as you reach them, so the browser mustn't re-check each one with the server. An hour
+# covers any visit; a file replaced in a deploy reaches everyone within the hour.
+/assets/art/*
+  Cache-Control: public, max-age=3600
+
+/assets/brand/*
+  Cache-Control: public, max-age=3600
+
+/assets/env/*
+  Cache-Control: public, max-age=3600
+
+/assets/gallery/*
+  Cache-Control: public, max-age=3600
+
+/assets/green/*
+  Cache-Control: public, max-age=3600
+
+/assets/hdri/*
+  Cache-Control: public, max-age=3600
+
+/assets/lab/*
+  Cache-Control: public, max-age=3600
+
+/assets/lobby/*
+  Cache-Control: public, max-age=3600
+
+/assets/models/*
+  Cache-Control: public, max-age=3600
+
+/assets/people/*
+  Cache-Control: public, max-age=3600
+
+/assets/presenter/*
+  Cache-Control: public, max-age=3600
+
+/assets/props/*
+  Cache-Control: public, max-age=3600
+
+/assets/server/*
+  Cache-Control: public, max-age=3600
+
+/assets/textures/*
+  Cache-Control: public, max-age=3600
+
+/assets/upstairs/*
+  Cache-Control: public, max-age=3600
+
+/assets/vehicles/*
+  Cache-Control: public, max-age=3600
+
+/draco/*
+  Cache-Control: public, max-age=86400

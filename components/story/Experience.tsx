@@ -11,6 +11,10 @@ import { budgetDpr, OFF } from "./quality";
 import { intro, INTRO, introTime } from "./intro";
 import { startTheme } from "./theme";
 import { syncGate } from "./Reception";
+import { startPrefetch } from "./prefetch";
+
+// download every file the story uses, from the first moment (the loader waits for all of it)
+if (typeof window !== "undefined") startPrefetch();
 
 /**
  * TOS Labs story site.
